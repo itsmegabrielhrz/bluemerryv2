@@ -185,7 +185,7 @@ fun MenuSettingsScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                 fontSize = 13.sp
                             )
                             Text(
-                                "Aktifkan "Device Broadcast Status" (Status Siaran Perangkat) di Pengaturan Spotify agar judul lagu otomatis tampil di BlueMerry tanpa izin sensitif & tanpa notifikasi.",
+                         "Aktifkan 'Device Broadcast Status' (Status Siaran Perangkat) di Pengaturan Spotify agar judul lagu otomatis tampil di BlueMerry tanpa izin sensitif & tanpa notifikasi.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
