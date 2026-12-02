@@ -1,5 +1,4 @@
 package id.my.bluemerry.nativeapp.service
-
 import android.app.Notification
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
@@ -412,8 +411,8 @@ class SilentActivityListenerService : NotificationListenerService() {
         return combined.take(135)
     }
 
-    private fun cleanLine(raw: String): String {
-        return raw.replace(Regex("\s+"), " ").trim()
+private fun cleanLine(raw: String): String {
+        return raw.replace(Regex("\\s+"), " ").trim()
     }
 
     private fun detectForegroundGame(): DetectedActivity? {
