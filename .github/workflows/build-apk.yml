@@ -11,21 +11,25 @@ on:
         required: false
         default: ''
       update_check_url:
-        description: 'URL API Auto-Update dari web Mierunai (contoh: https://mierunai.my.id/api/bluemerry.php)'
+        description: 'URL API Auto-Update dari web Mierunai (contoh: https://dash.mierunai.dev/api/bluemerry.php)'
         required: false
         default: ''
       onesignal_app_id:
         description: 'OneSignal App ID (opsional)'
         required: false
         default: ''
+      google_web_client_id:
+        description: 'Google Web Client ID (opsional)'
+        required: false
+        default: ''
       release_version:
-        description: 'Publikasikan ke GitHub Release? Isi nomor versi (mis. 2.9.3), kosongkan jika hanya build biasa'
+        description: 'Publikasikan ke GitHub Release? Isi nomor versi (mis. 2.9.4), kosongkan jika hanya build biasa'
         required: false
         default: ''
       release_notes:
         description: 'Catatan pembaruan / changelog singkat'
         required: false
-        default: 'BlueMerry v2.9.3: Profil terpisah + Tab Setting, QR Code asli & scanner, Google Login/Register, Captcha Gambar, dan Tema Klasik BBM Old'
+        default: 'BlueMerry v2.9.4: Update APK langsung tanpa bentrok (signing konsisten + in-app installer), perbaikan notifikasi sudah dibaca tidak muncul kembali, dan peningkatan responsivitas UI'
 
 permissions:
   contents: write
@@ -48,13 +52,21 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Decode Release Keystore (If Configured)
+      - name: Decode Release Keystore (Wajib untuk Update APK Tanpa Bentrok)
+        id: keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/release.jks"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$GITHUB_WORKSPACE/release.jks"
             echo "RELEASE_STORE_FILE=$GITHUB_WORKSPACE/release.jks" >> "$GITHUB_ENV"
+            echo "signed_with_release=true" >> "$GITHUB_OUTPUT"
+            echo "✅ Release keystore berhasil didekode untuk signing konsisten!"
+          else
+            echo "signed_with_release=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Secrets KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS belum diisi! APK akan di-sign dengan debug key sementara. Isi GitHub Secrets agar setiap update APK bisa langsung timpa tanpa uninstall!"
           fi
 
       - name: Resolve Version & Build APK
@@ -63,6 +75,7 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GOOGLE_WEB_CLIENT_ID_SECRET: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: |
           PROJECT_DIR="."
           if [ ! -f "settings.gradle.kts" ]; then
@@ -72,6 +85,12 @@ jobs:
             fi
           fi
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+          # Read default version from gradle.properties if present
+          PROP_VER=$(grep -E '^APP_VERSION_NAME=' "$PROJECT_DIR/gradle.properties" | cut -d'=' -f2 | tr -d '[:space:]' || true)
+          PROP_CODE=$(grep -E '^APP_VERSION_CODE=' "$PROJECT_DIR/gradle.properties" | cut -d'=' -f2 | tr -d '[:space:]' || true)
+          PROP_VER=${PROP_VER:-2.9.4}
+          PROP_CODE=${PROP_CODE:-20904}
 
           VER=""
           SHOULD_RELEASE="false"
@@ -83,15 +102,18 @@ jobs:
             VER="${VER#v}"
             SHOULD_RELEASE="true"
           else
-            VER="2.9.3"
+            VER="$PROP_VER"
           fi
 
           IFS='.' read -r MAJ MIN PAT <<< "$VER"
           MAJ=${MAJ:-2}
           MIN=${MIN:-9}
-          PAT=${PAT:-3}
+          PAT=${PAT:-4}
           PAT=${PAT%%-*}
           VCODE=$((MAJ * 10000 + MIN * 100 + PAT))
+          if [ "$VCODE" -lt "$PROP_CODE" ]; then
+            VCODE=$PROP_CODE
+          fi
 
           echo "version_name=$VER" >> "$GITHUB_OUTPUT"
           echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
@@ -107,6 +129,11 @@ jobs:
           if [ -n "${{ github.event.inputs.onesignal_app_id }}" ]; then
             ARGS="$ARGS -PONESIGNAL_APP_ID=${{ github.event.inputs.onesignal_app_id }}"
           fi
+          if [ -n "${{ github.event.inputs.google_web_client_id }}" ]; then
+            ARGS="$ARGS -PGOOGLE_WEB_CLIENT_ID=${{ github.event.inputs.google_web_client_id }}"
+          elif [ -n "$GOOGLE_WEB_CLIENT_ID_SECRET" ]; then
+            ARGS="$ARGS -PGOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID_SECRET"
+          fi
 
           cd "$PROJECT_DIR"
           gradle assembleDebug assembleRelease $ARGS --no-daemon
@@ -114,6 +141,11 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist/BlueMerry-v${VER}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/BlueMerry-v${VER}-debug.apk"
+
+          echo "=== Verifikasi Sertifikat Signing APK ==="
+          SHA256_CERT=$(keytool -printcert -jarfile "$GITHUB_WORKSPACE/dist/BlueMerry-v${VER}.apk" 2>/dev/null | grep -E 'SHA256:' | head -n 1 | awk '{print $2}' || echo "UNKNOWN")
+          echo "APK Signing SHA-256: $SHA256_CERT"
+          echo "cert_sha256=$SHA256_CERT" >> "$GITHUB_OUTPUT"
 
       - name: Upload Native APK Artifact
         uses: actions/upload-artifact@v4
@@ -127,6 +159,10 @@ jobs:
         with:
           tag_name: v${{ steps.build.outputs.version_name }}
           name: BlueMerry Messenger v${{ steps.build.outputs.version_name }}
-          body: '<!-- version_code: ${{ steps.build.outputs.version_code }} --> - ${{ github.event.inputs.release_notes }}'
+          body: |
+            <!-- version_code: ${{ steps.build.outputs.version_code }} -->
+            - ${{ github.event.inputs.release_notes }}
+            - Signing Mode: ${{ steps.keystore.outputs.signed_with_release == 'true' && 'Permanent Release Keystore (Update Langsung Tanpa Bentrok)' || 'Debug Keystore (Set GitHub Secrets KEYSTORE_BASE64 untuk update langsung)' }}
+            - Cert SHA-256: `${{ steps.build.outputs.cert_sha256 }}`
           files: |
             dist/BlueMerry-v${{ steps.build.outputs.version_name }}.apk
