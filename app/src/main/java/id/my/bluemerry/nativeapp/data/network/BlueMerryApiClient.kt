@@ -425,6 +425,7 @@ class BlueMerryApiClient(private val context: Context) {
                     type = c.optString("type", "private"),
                     title = c.optString("title", "Percakapan"),
                     unreadCount = c.optInt("unread_count", 0),
+                    lastMessageId = lm?.optLong("id", 0L) ?: 0L,
                     lastMessagePreview = lm?.optString("preview").orEmpty(),
                     lastMessageAt = c.optString("last_message_at").takeIf { it != "null" }.orEmpty(),
                     peer = peer,
@@ -547,8 +548,10 @@ class BlueMerryApiClient(private val context: Context) {
             }
         }
 
-    suspend fun markConversationRead(convId: Long) {
-        requestJson("POST", "/api/chats/$convId/read", JSONObject())
+    suspend fun markConversationRead(convId: Long): ApiResult<Int?> {
+        val (_, j) = requestJson("POST", "/api/chats/$convId/read", JSONObject())
+        val unreadNotifs = if (j.has("unread_notifications")) j.optInt("unread_notifications", 0) else null
+        return ApiResult(j.optBoolean("ok"), unreadNotifs, j.optString("error"))
     }
 
     suspend fun sendPing(convId: Long): ApiResult<String> {
@@ -1009,6 +1012,12 @@ class BlueMerryApiClient(private val context: Context) {
         return ApiResult(j.optBoolean("ok"), Unit, j.optString("error"))
     }
 
+    suspend fun markNotifRead(id: Long): ApiResult<Int?> {
+        val (_, j) = requestJson("POST", "/api/notifications/$id/read", JSONObject())
+        val unread = if (j.has("unread_count")) j.optInt("unread_count", 0) else null
+        return ApiResult(j.optBoolean("ok"), unread, j.optString("error"))
+    }
+
     suspend fun clearAllNotifs(): ApiResult<String> {
         val (_, j) = requestJson("POST", "/api/notifications/clear", JSONObject())
         return ApiResult(j.optBoolean("ok"), j.optString("message", "Notifikasi dibersihkan"), j.optString("error"))
@@ -1222,7 +1231,12 @@ class BlueMerryApiClient(private val context: Context) {
             for (i in 0 until tArr.length()) typing.add(tArr.optString(i))
         }
 
-        var latestNotif = lastNotifId
+        var latestMsg = maxOf(lastMsgId, j.optLong("latest_msg_id", 0L))
+        for (m in msgs) {
+            if (m.id > latestMsg) latestMsg = m.id
+        }
+
+        var latestNotif = maxOf(lastNotifId, j.optLong("latest_notif_id", 0L))
         val parsedNotifs = mutableListOf<NotificationItem>()
         val nArr = j.optJSONArray("notifications")
         if (nArr != null) {
@@ -1266,6 +1280,7 @@ class BlueMerryApiClient(private val context: Context) {
                 receiptUpdates = receipts,
                 typingUsers = typing,
                 unreadNotifications = j.optInt("unread_notifications", 0),
+                latestMsgId = latestMsg,
                 latestNotifId = latestNotif,
                 peerActivities = peerActs,
                 hasMyActivityField = j.has("my_activity"),
@@ -1515,6 +1530,7 @@ class BlueMerryApiClient(private val context: Context) {
             recalled = m.optBoolean("recalled"),
             edited = m.optBoolean("edited"),
             receiptStatus = m.optString("receipt_status", "sent"),
+            isRead = m.optBoolean("is_read", false) || m.optInt("is_read", 0) == 1,
             createdAt = m.optString("created_at"),
             stickerCode = meta?.optString("code")?.takeIf { it.isNotBlank() },
             stickerAssetUrl = resolveUrl(meta?.optString("asset_url")?.takeIf { it.isNotBlank() }),

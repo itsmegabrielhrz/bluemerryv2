@@ -50,6 +50,7 @@ fun ActivityScreen(state: AppUiState, vm: BlueMerryViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -148,7 +149,10 @@ fun ActivityScreen(state: AppUiState, vm: BlueMerryViewModel) {
                     }
 
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         listOf("playing" to "🎮 Game", "listening" to "🎵 Lagu", "watching" to "🎬 Film").forEach { (t, lbl) ->
                             FilterChip(
                                 selected = actType == t,

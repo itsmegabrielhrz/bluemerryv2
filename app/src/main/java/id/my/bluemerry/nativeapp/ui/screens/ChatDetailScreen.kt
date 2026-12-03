@@ -30,9 +30,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -67,6 +69,8 @@ fun ChatDetailScreen(state: AppUiState, vm: BlueMerryViewModel) {
     val isPrivate = conv.type == "private"
     val isBbm = LocalIsBbmClassic.current
     val isBbmDark = LocalIsBbmDark.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val maxBubbleWidth = (screenWidthDp * 0.78f).dp.coerceIn(220.dp, 460.dp)
     var inputText by remember(conv.id) { mutableStateOf("") }
     var showStickerTray by remember { mutableStateOf(false) }
     var activePackSlug by remember { mutableStateOf("all") }
@@ -132,7 +136,8 @@ fun ChatDetailScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                 text = subtitle,
                                 fontSize = 11.sp,
                                 color = if (isBbm) Color(0xFFD6DCE5) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             if (isPrivate && conv.peer?.activity != null) {
                                 ActivityStatusLine(
@@ -305,7 +310,7 @@ fun ChatDetailScreen(state: AppUiState, vm: BlueMerryViewModel) {
                             border = bubbleBorder,
                             tonalElevation = if (isMine || isBbm) 0.dp else 2.dp,
                             modifier = Modifier
-                                .widthIn(max = 290.dp)
+                                .widthIn(max = maxBubbleWidth)
                                 .combinedClickable(
                                     onClick = {},
                                     onLongClick = { selectedMsgForAction = msg }

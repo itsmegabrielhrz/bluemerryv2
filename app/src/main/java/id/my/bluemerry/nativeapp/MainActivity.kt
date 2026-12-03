@@ -1,14 +1,11 @@
 package id.my.bluemerry.nativeapp
 
 import android.Manifest
-import android.app.DownloadManager
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -16,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -30,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
@@ -41,13 +40,18 @@ import id.my.bluemerry.nativeapp.ui.screens.*
 import id.my.bluemerry.nativeapp.ui.theme.BbmHeaderDark
 import id.my.bluemerry.nativeapp.ui.theme.BlueMerryTheme
 import id.my.bluemerry.nativeapp.ui.theme.LocalIsBbmClassic
+import id.my.bluemerry.nativeapp.util.ApkUpdateInstaller
 import id.my.bluemerry.nativeapp.util.AppForegroundTracker
 import id.my.bluemerry.nativeapp.util.ChatNotificationHelper
+import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
     private var pendingDeepLinkPin by mutableStateOf<String?>(null)
     private var pendingNotifConvId by mutableStateOf<Long?>(null)
+    private var pendingNotifId by mutableStateOf<Long?>(null)
+    private var pendingInstallApkFile: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,6 +69,11 @@ class MainActivity : ComponentActivity() {
             val vm: BlueMerryViewModel = viewModel()
             val state by vm.state.collectAsState()
             val snackbarHostState = remember { SnackbarHostState() }
+            val coroutineScope = rememberCoroutineScope()
+
+            var isDownloadingApk by remember { mutableStateOf(false) }
+            var downloadProgress by remember { mutableStateOf(0) }
+            var downloadError by remember { mutableStateOf("") }
 
             LaunchedEffect(state.snackMessage) {
                 val msg = state.snackMessage
@@ -87,6 +96,14 @@ class MainActivity : ComponentActivity() {
                 if (state.isLoggedIn && cid != null && cid > 0L) {
                     vm.openConversationById(cid)
                     pendingNotifConvId = null
+                }
+            }
+
+            LaunchedEffect(state.isLoggedIn, pendingNotifId) {
+                val nid = pendingNotifId
+                if (state.isLoggedIn && nid != null && nid > 0L) {
+                    vm.handleNotifTap(nid)
+                    pendingNotifId = null
                 }
             }
 
@@ -188,7 +205,7 @@ class MainActivity : ComponentActivity() {
                                                     if (totalUnreadChats > 0) Badge { Text(totalUnreadChats.toString()) }
                                                 }) { Icon(Icons.Filled.ChatBubble, contentDescription = "Chats") }
                                             },
-                                            label = { Text("Chats", fontSize = 11.sp) }
+                                            label = { Text("Chats", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                                         )
                                         NavigationBarItem(
                                             selected = state.currentTab == MainTab.CONTACTS,
@@ -199,21 +216,21 @@ class MainActivity : ComponentActivity() {
                                                     if (reqCount > 0) Badge { Text(reqCount.toString()) }
                                                 }) { Icon(Icons.Filled.People, contentDescription = "Kontak") }
                                             },
-                                            label = { Text("Kontak", fontSize = 11.sp) }
+                                            label = { Text("Kontak", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                                         )
                                         NavigationBarItem(
                                             selected = state.currentTab == MainTab.GROUPS,
                                             onClick = { vm.selectTab(MainTab.GROUPS) },
                                             colors = itemColors,
                                             icon = { Icon(Icons.Filled.Groups, contentDescription = "Grup") },
-                                            label = { Text("Grup", fontSize = 11.sp) }
+                                            label = { Text("Grup", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                                         )
                                         NavigationBarItem(
                                             selected = state.currentTab == MainTab.UPDATES,
                                             onClick = { vm.selectTab(MainTab.UPDATES) },
                                             colors = itemColors,
                                             icon = { Icon(Icons.Filled.DynamicFeed, contentDescription = "Updates") },
-                                            label = { Text("Updates", fontSize = 11.sp) }
+                                            label = { Text("Updates", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                                         )
                                         NavigationBarItem(
                                             selected = state.currentTab == MainTab.MENU,
@@ -224,7 +241,7 @@ class MainActivity : ComponentActivity() {
                                                     if (notifCount > 0) Badge { Text(notifCount.toString()) }
                                                 }) { Icon(Icons.Filled.Menu, contentDescription = "Menu") }
                                             },
-                                            label = { Text("Menu", fontSize = 11.sp) }
+                                            label = { Text("Menu", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                                         )
                                     }
                                 }
@@ -242,10 +259,15 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Dialog Auto-Update Global
+                    // Dialog Auto-Update Global (Direct In-App Download & Install via FileProvider)
                     state.availableUpdate?.let { upd ->
                         AlertDialog(
-                            onDismissRequest = { if (!upd.forceUpdate) vm.dismissUpdateDialog() },
+                            onDismissRequest = {
+                                if (!upd.forceUpdate && !isDownloadingApk) {
+                                    downloadError = ""
+                                    vm.dismissUpdateDialog()
+                                }
+                            },
                             title = { Text("🚀 Update Tersedia: v${upd.versionName}", fontWeight = FontWeight.Bold) },
                             text = {
                                 Column {
@@ -263,23 +285,75 @@ class MainActivity : ComponentActivity() {
                                             Text("• $line", fontSize = 12.sp)
                                         }
                                     }
+                                    if (isDownloadingApk) {
+                                        Spacer(Modifier.height(12.dp))
+                                        Text(
+                                            if (downloadProgress > 0) "Mengunduh pembaruan... $downloadProgress%"
+                                            else "Menghubungkan ke server unduhan...",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        if (downloadProgress > 0) {
+                                            LinearProgressIndicator(
+                                                progress = { downloadProgress / 100f },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        }
+                                    }
+                                    if (downloadError.isNotBlank()) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            downloadError,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 }
                             },
                             confirmButton = {
-                                Button(onClick = {
-                                    startApkDownload(upd.downloadUrl, upd.versionName)
-                                    if (!upd.forceUpdate) vm.dismissUpdateDialog()
-                                }) {
-                                    Text("⬇️ Unduh & Perbarui")
+                                Button(
+                                    enabled = !isDownloadingApk,
+                                    onClick = {
+                                        downloadError = ""
+                                        isDownloadingApk = true
+                                        downloadProgress = 0
+                                        coroutineScope.launch {
+                                            val result = ApkUpdateInstaller.downloadApk(
+                                                context = this@MainActivity,
+                                                downloadUrl = upd.downloadUrl,
+                                                versionName = upd.versionName,
+                                                onProgress = { pct -> downloadProgress = pct }
+                                            )
+                                            isDownloadingApk = false
+                                            if (result.ok && result.apkFile != null) {
+                                                installDownloadedApk(result.apkFile)
+                                                if (!upd.forceUpdate) vm.dismissUpdateDialog()
+                                            } else {
+                                                downloadError = result.error.ifBlank { "Gagal mengunduh APK." }
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text(if (isDownloadingApk) "Mengunduh..." else "⬇️ Perbarui Langsung")
                                 }
                             },
-                            dismissButton = if (!upd.forceUpdate) {
-                                {
-                                    TextButton(onClick = { vm.dismissUpdateDialog() }) {
-                                        Text("Nanti")
+                            dismissButton = {
+                                if (!isDownloadingApk) {
+                                    if (downloadError.isNotBlank()) {
+                                        TextButton(onClick = { openInBrowser(upd.downloadUrl) }) {
+                                            Text("Unduh via Browser")
+                                        }
+                                    } else if (!upd.forceUpdate) {
+                                        TextButton(onClick = { vm.dismissUpdateDialog() }) {
+                                            Text("Nanti")
+                                        }
                                     }
                                 }
-                            } else null
+                            }
                         )
                     }
                 }
@@ -290,6 +364,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AppForegroundTracker.isForeground = true
+        // If user just returned from granting "Install unknown apps" permission, resume APK install automatically!
+        val queuedApk = pendingInstallApkFile
+        if (queuedApk != null && queuedApk.exists() && ApkUpdateInstaller.canRequestPackageInstalls(this)) {
+            pendingInstallApkFile = null
+            ApkUpdateInstaller.launchPackageInstaller(this, queuedApk)
+        }
     }
 
     override fun onPause() {
@@ -308,33 +388,41 @@ class MainActivity : ComponentActivity() {
         if (cid > 0L) {
             pendingNotifConvId = cid
         }
+        val nid = intent.getLongExtra(ChatNotificationHelper.EXTRA_NOTIF_ID, 0L)
+        if (nid > 0L) {
+            pendingNotifId = nid
+        }
         val data = intent.dataString
         if (!data.isNullOrBlank() && data.startsWith("bluemerry://", ignoreCase = true)) {
             pendingDeepLinkPin = data
         }
     }
 
-    private fun startApkDownload(url: String, versionName: String) {
-        try {
-            val req = DownloadManager.Request(Uri.parse(url)).apply {
-                setTitle("BlueMerry v$versionName")
-                setDescription("Mengunduh pembaruan BlueMerry Messenger...")
-                setMimeType("application/vnd.android.package-archive")
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "BlueMerry-v$versionName.apk")
-            }
-            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(req)
+    private fun installDownloadedApk(apkFile: File) {
+        if (!ApkUpdateInstaller.canRequestPackageInstalls(this)) {
+            pendingInstallApkFile = apkFile
             android.widget.Toast.makeText(
                 this,
-                "Mengunduh BlueMerry-v$versionName.apk... Cek notifikasi atas lalu ketuk untuk memasang.",
+                "Aktifkan izin 'Instal aplikasi tidak dikenal' untuk BlueMerry, lalu kembali untuk memasang update.",
                 android.widget.Toast.LENGTH_LONG
             ).show()
+            ApkUpdateInstaller.openUnknownAppSourcesSettings(this)
+            return
+        }
+        val launched = ApkUpdateInstaller.launchPackageInstaller(this, apkFile)
+        if (!launched) {
+            android.widget.Toast.makeText(
+                this,
+                "Gagal membuka pemasang APK. Coba unduh melalui browser.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun openInBrowser(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Throwable) {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            } catch (_: Throwable) {
-            }
         }
     }
 }

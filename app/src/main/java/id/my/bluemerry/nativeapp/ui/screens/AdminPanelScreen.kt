@@ -97,6 +97,7 @@ fun AdminPanelScreen(state: AppUiState, vm: BlueMerryViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -333,13 +334,19 @@ fun AdminPanelScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text("Kebijakan Registrasi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 listOf("open" to "Terbuka", "approval" to "Persetujuan", "invite_only" to "Tutup").forEach { (k, l) ->
                                     FilterChip(selected = regMode == k, onClick = { regMode = k }, label = { Text(l, fontSize = 12.sp) })
                                 }
                             }
                             Text("Mode Captcha", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 listOf("image" to "Gambar", "math" to "Angka", "off" to "Nonaktif").forEach { (k, l) ->
                                     FilterChip(selected = capMode == k, onClick = { capMode = k }, label = { Text(l, fontSize = 12.sp) })
                                 }

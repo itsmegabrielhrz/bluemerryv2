@@ -1,8 +1,11 @@
 package id.my.bluemerry.nativeapp.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -14,21 +17,32 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.my.bluemerry.nativeapp.ui.AppUiState
 import id.my.bluemerry.nativeapp.ui.BlueMerryViewModel
+import id.my.bluemerry.nativeapp.ui.theme.BbmHeaderDark
+import id.my.bluemerry.nativeapp.ui.theme.BmBlue
 import id.my.bluemerry.nativeapp.ui.theme.BmPing
+import id.my.bluemerry.nativeapp.ui.theme.LocalIsBbmClassic
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationsScreen(state: AppUiState, vm: BlueMerryViewModel) {
+    val isBbm = LocalIsBbmClassic.current
     var confirmClear by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
+            colors = if (isBbm) TopAppBarDefaults.topAppBarColors(
+                containerColor = BbmHeaderDark,
+                titleContentColor = Color.White,
+                navigationIconContentColor = Color.White,
+                actionIconContentColor = Color.White
+            ) else TopAppBarDefaults.topAppBarColors(),
             navigationIcon = {
                 IconButton(onClick = { vm.closeNotificationsScreen() }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
@@ -59,9 +73,12 @@ fun NotificationsScreen(state: AppUiState, vm: BlueMerryViewModel) {
             ) {
                 items(state.notifications, key = { it.id }) { n ->
                     Card(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(if (isBbm) 6.dp else 14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        modifier = Modifier.alpha(if (n.isRead) 0.72f else 1f)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(if (n.isRead) 0.72f else 1f)
+                            .clickable(enabled = !n.isRead) { vm.markNotifRead(n.id) }
                     ) {
                         Row(
                             modifier = Modifier
@@ -69,6 +86,15 @@ fun NotificationsScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                 .padding(12.dp),
                             verticalAlignment = Alignment.Top
                         ) {
+                            if (!n.isRead) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 5.dp, end = 8.dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(BmBlue)
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(n.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 if (n.body.isNotBlank()) {
@@ -76,7 +102,11 @@ fun NotificationsScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                     Text(n.body, fontSize = 13.sp)
                                 }
                                 Spacer(Modifier.height(4.dp))
-                                Text(n.createdAt, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    if (n.isRead) n.createdAt else "${n.createdAt} • Ketuk untuk tandai dibaca",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             IconButton(
                                 onClick = { vm.deleteNotif(n.id) },

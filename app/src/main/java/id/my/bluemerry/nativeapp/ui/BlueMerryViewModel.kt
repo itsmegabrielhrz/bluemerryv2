@@ -12,6 +12,7 @@ import id.my.bluemerry.nativeapp.data.model.*
 import id.my.bluemerry.nativeapp.service.SpotifyBroadcastTracker
 import id.my.bluemerry.nativeapp.util.AppForegroundTracker
 import id.my.bluemerry.nativeapp.util.ChatNotificationHelper
+import id.my.bluemerry.nativeapp.util.NotifStateStore
 import id.my.bluemerry.nativeapp.util.PingAlertHelper
 import id.my.bluemerry.nativeapp.util.QrCodeUtil
 import kotlinx.coroutines.Job
@@ -100,8 +101,8 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
     private var pollJob: Job? = null
-    private var lastMsgId: Long = 0L
-    private var lastNotifId: Long = 0L
+    private var lastMsgId: Long = NotifStateStore.getLastSeenMsgId(app)
+    private var lastNotifId: Long = NotifStateStore.getLastSeenNotifId(app)
 
     init {
         bootstrapSession()
@@ -365,9 +366,11 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (_: Throwable) {}
         }
+        NotifStateStore.ensureUser(app, finalUser.id)
+        lastMsgId = NotifStateStore.getLastSeenMsgId(app)
+        lastNotifId = NotifStateStore.getLastSeenNotifId(app)
         syncNativeActivityBridge(finalUser)
-        refreshAllInitial()
-        startPolling()
+        refreshAllInitialAndStartPolling()
     }
 
     private fun syncNativeActivityBridge(user: UserProfile) {
@@ -394,6 +397,8 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
                 .edit().remove("activity_token").apply()
             SpotifyBroadcastTracker.clearCachedState()
             try { OneSignal.logout() } catch (_: Throwable) {}
+            NotifStateStore.clearAll(app)
+            ChatNotificationHelper.cancelAllAppNotifications(app)
             api.logout()
             lastMsgId = 0L
             lastNotifId = 0L
@@ -406,11 +411,35 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun refreshAllInitial() {
+    private fun refreshAllInitialAndStartPolling() {
         viewModelScope.launch {
-            refreshConversations()
+            // Establish accurate message & notification watermarks BEFORE starting realtime polling
+            val cRes = api.getConversations()
+            if (cRes.ok && cRes.data != null) {
+                val maxConvMsgId = cRes.data.maxOfOrNull { it.lastMessageId } ?: 0L
+                if (maxConvMsgId > 0L) {
+                    lastMsgId = NotifStateStore.advanceMsgId(app, maxConvMsgId)
+                }
+                _state.update { it.copy(conversations = cRes.data) }
+            }
+            val nRes = api.getNotifications()
+            if (nRes.ok && nRes.data != null) {
+                val (list, unread) = nRes.data
+                val maxNid = list.maxOfOrNull { it.id } ?: 0L
+                if (maxNid > 0L) {
+                    lastNotifId = NotifStateStore.advanceNotifId(app, maxNid)
+                }
+                val filteredList = list.map { n ->
+                    if (!n.isRead && NotifStateStore.isNotifLocallyRead(app, n.id)) n.copy(isRead = true) else n
+                }
+                val effectiveUnread = minOf(unread, filteredList.count { !it.isRead }.let { if (filteredList.isEmpty()) unread else it })
+                _state.update { it.copy(notifications = filteredList, unreadNotifCount = effectiveUnread) }
+            }
+            if (!NotifStateStore.isBaselineInitialized(app)) {
+                NotifStateStore.markBaselineInitialized(app, lastMsgId, lastNotifId)
+            }
+            startPolling()
             refreshContacts()
-            refreshNotifications()
             val sRes = api.getStickerPacks()
             if (sRes.ok && sRes.data != null) {
                 _state.update { it.copy(stickerPacks = sRes.data) }
@@ -451,15 +480,25 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val res = api.getConversations()
             if (res.ok && res.data != null) {
+                val maxConvMsgId = res.data.maxOfOrNull { it.lastMessageId } ?: 0L
+                if (maxConvMsgId > 0L) {
+                    lastMsgId = NotifStateStore.advanceMsgId(app, maxConvMsgId)
+                }
                 _state.update { it.copy(conversations = res.data) }
             }
         }
     }
 
     fun openConversation(conv: ConversationItem) {
-        _state.update {
-            it.copy(
+        ChatNotificationHelper.cancelConversationNotifications(app, conv.id)
+        if (conv.lastMessageId > 0L) {
+            NotifStateStore.markConversationRead(app, conv.id, conv.lastMessageId)
+            lastMsgId = NotifStateStore.getLastSeenMsgId(app)
+        }
+        _state.update { cur ->
+            cur.copy(
                 activeConversation = conv,
+                conversations = cur.conversations.map { if (it.id == conv.id) it.copy(unreadCount = 0) else it },
                 messages = emptyList(),
                 typingUsers = emptyList()
             )
@@ -468,9 +507,16 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
             val res = api.getMessages(conv.id)
             if (res.ok && res.data != null) {
                 val (msgs, typing) = res.data
-                msgs.maxOfOrNull { it.id }?.let { if (it > lastMsgId) lastMsgId = it }
+                val maxInConv = msgs.maxOfOrNull { it.id } ?: conv.lastMessageId
+                if (maxInConv > 0L) {
+                    NotifStateStore.markConversationRead(app, conv.id, maxInConv)
+                    lastMsgId = NotifStateStore.getLastSeenMsgId(app)
+                }
                 _state.update { it.copy(messages = msgs, typingUsers = typing) }
-                api.markConversationRead(conv.id)
+                val readRes = api.markConversationRead(conv.id)
+                if (readRes.ok && readRes.data != null) {
+                    _state.update { it.copy(unreadNotifCount = readRes.data) }
+                }
                 refreshConversations()
             } else {
                 showSnack(res.error.ifBlank { "Gagal memuat pesan" })
@@ -534,7 +580,8 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
             if (res.ok) {
                 val msg = res.data
                 if (msg != null) {
-                    if (msg.id > lastMsgId) lastMsgId = msg.id
+                    NotifStateStore.markConversationRead(app, conv.id, msg.id)
+                    lastMsgId = NotifStateStore.getLastSeenMsgId(app)
                     _state.update { st ->
                         if (st.messages.any { it.id == msg.id }) st else st.copy(messages = st.messages + msg)
                     }
@@ -554,7 +601,8 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
             if (res.ok) {
                 val msg = res.data
                 if (msg != null) {
-                    if (msg.id > lastMsgId) lastMsgId = msg.id
+                    NotifStateStore.markConversationRead(app, conv.id, msg.id)
+                    lastMsgId = NotifStateStore.getLastSeenMsgId(app)
                     _state.update { st ->
                         if (st.messages.any { it.id == msg.id }) st else st.copy(messages = st.messages + msg)
                     }
@@ -576,7 +624,8 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
             if (res.ok) {
                 val msg = res.data
                 if (msg != null) {
-                    if (msg.id > lastMsgId) lastMsgId = msg.id
+                    NotifStateStore.markConversationRead(app, conv.id, msg.id)
+                    lastMsgId = NotifStateStore.getLastSeenMsgId(app)
                     _state.update { st ->
                         if (st.messages.any { it.id == msg.id }) st else st.copy(messages = st.messages + msg)
                     }
@@ -994,8 +1043,28 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
     // ==================== NOTIFICATIONS ====================
 
     fun openNotificationsScreen() {
-        _state.update { it.copy(showNotificationsScreen = true) }
+        _state.update {
+            it.copy(
+                showNotificationsScreen = true,
+                showProfileScreen = false,
+                showActivityScreen = false,
+                showShopScreen = false,
+                showAdminScreen = false
+            )
+        }
         refreshNotifications()
+    }
+
+    fun handleNotifTap(notifId: Long) {
+        if (notifId > 0L) {
+            ChatNotificationHelper.cancelGeneralNotification(app, notifId)
+            NotifStateStore.markNotifIdsRead(app, listOf(notifId))
+            viewModelScope.launch {
+                api.markNotifRead(notifId)
+                refreshNotifications()
+            }
+        }
+        openNotificationsScreen()
     }
 
     fun closeNotificationsScreen() {
@@ -1007,13 +1076,50 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
             val res = api.getNotifications()
             if (res.ok && res.data != null) {
                 val (list, unread) = res.data
-                list.maxOfOrNull { it.id }?.let { if (it > lastNotifId) lastNotifId = it }
-                _state.update { it.copy(notifications = list, unreadNotifCount = unread) }
+                val maxNid = list.maxOfOrNull { it.id } ?: 0L
+                if (maxNid > 0L) {
+                    lastNotifId = NotifStateStore.advanceNotifId(app, maxNid)
+                }
+                val mergedList = list.map { n ->
+                    if (!n.isRead && NotifStateStore.isNotifLocallyRead(app, n.id)) n.copy(isRead = true) else n
+                }
+                val localUnread = mergedList.count { !it.isRead }
+                val effectiveUnread = if (mergedList.isEmpty()) unread else minOf(unread, localUnread)
+                _state.update { it.copy(notifications = mergedList, unreadNotifCount = effectiveUnread) }
+            }
+        }
+    }
+
+    fun markNotifRead(id: Long) {
+        if (id <= 0L) return
+        ChatNotificationHelper.cancelGeneralNotification(app, id)
+        NotifStateStore.markNotifIdsRead(app, listOf(id))
+        lastNotifId = NotifStateStore.getLastSeenNotifId(app)
+        _state.update { cur ->
+            val updated = cur.notifications.map { if (it.id == id) it.copy(isRead = true) else it }
+            cur.copy(notifications = updated, unreadNotifCount = updated.count { !it.isRead })
+        }
+        viewModelScope.launch {
+            val res = api.markNotifRead(id)
+            if (res.ok && res.data != null) {
+                _state.update { it.copy(unreadNotifCount = minOf(it.unreadNotifCount, res.data)) }
             }
         }
     }
 
     fun markAllNotifsRead() {
+        val allIds = _state.value.notifications.map { it.id }
+        if (allIds.isNotEmpty()) {
+            NotifStateStore.markNotifIdsRead(app, allIds)
+            lastNotifId = NotifStateStore.getLastSeenNotifId(app)
+        }
+        ChatNotificationHelper.cancelAllAppNotifications(app)
+        _state.update { cur ->
+            cur.copy(
+                notifications = cur.notifications.map { it.copy(isRead = true) },
+                unreadNotifCount = 0
+            )
+        }
         viewModelScope.launch {
             api.markAllNotifsRead()
             refreshNotifications()
@@ -1021,6 +1127,13 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun clearAllNotifs() {
+        val allIds = _state.value.notifications.map { it.id }
+        if (allIds.isNotEmpty()) {
+            NotifStateStore.markNotifIdsRead(app, allIds)
+            lastNotifId = NotifStateStore.getLastSeenNotifId(app)
+        }
+        ChatNotificationHelper.cancelAllAppNotifications(app)
+        _state.update { it.copy(notifications = emptyList(), unreadNotifCount = 0) }
         viewModelScope.launch {
             val res = api.clearAllNotifs()
             showSnack(if (res.ok) (res.data ?: "Semua notifikasi dibersihkan!") else res.error)
@@ -1029,6 +1142,12 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteNotif(id: Long) {
+        ChatNotificationHelper.cancelGeneralNotification(app, id)
+        NotifStateStore.markNotifIdsRead(app, listOf(id))
+        _state.update { cur ->
+            val remaining = cur.notifications.filterNot { it.id == id }
+            cur.copy(notifications = remaining, unreadNotifCount = remaining.count { !it.isRead })
+        }
         viewModelScope.launch {
             api.deleteNotif(id)
             refreshNotifications()
@@ -1298,61 +1417,87 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
                 val st = _state.value
                 if (!st.isLoggedIn) continue
                 val activeCid = st.activeConversation?.id ?: 0L
+
+                // Always sync cursors from NotifStateStore in case BackgroundNotifWorker advanced them
+                lastMsgId = maxOf(lastMsgId, NotifStateStore.getLastSeenMsgId(app))
+                lastNotifId = maxOf(lastNotifId, NotifStateStore.getLastSeenNotifId(app))
+                val wasInitialized = NotifStateStore.isBaselineInitialized(app)
+
                 val res = api.pollRealtime(lastMsgId, lastNotifId, activeCid)
                 if (!res.ok || res.data == null) continue
                 val pr = res.data
 
-                if (pr.latestNotifId > lastNotifId) {
-                    val prevNotifId = lastNotifId
-                    lastNotifId = pr.latestNotifId
-                    app.getSharedPreferences(BlueMerryApp.PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit().putLong("last_seen_notif_id", lastNotifId).apply()
-                    if (prevNotifId > 0L) {
-                        for (n in pr.notifications) {
-                            if (n.id > prevNotifId && !n.isRead && n.type != "message" && n.type != "ping") {
-                                ChatNotificationHelper.showGeneralNotification(app, n.id, n.title, n.body)
-                            }
-                        }
+                val prevNotifId = lastNotifId
+                val nextNotifId = maxOf(lastNotifId, pr.latestNotifId)
+                if (nextNotifId > lastNotifId) {
+                    lastNotifId = NotifStateStore.advanceNotifId(app, nextNotifId)
+                }
+
+                if (wasInitialized) {
+                    for (n in pr.notifications) {
+                        if (n.id <= prevNotifId) continue
+                        if (n.isRead || n.type == "message" || n.type == "ping") continue
+                        if (NotifStateStore.isNotifReadOrShown(app, n.id)) continue
+                        NotifStateStore.markNotifShown(app, n.id)
+                        ChatNotificationHelper.showGeneralNotification(app, n.id, n.title, n.body)
                     }
                 }
 
-                // Handle incoming messages & post real Android Status Bar Notifications!
+                // Handle incoming messages & post real Android Status Bar Notifications ONLY for truly unread new messages!
                 var needRefreshConvList = false
-                val notifPrefs = app.getSharedPreferences(BlueMerryApp.PREFS_NAME, Context.MODE_PRIVATE)
+                val nextMsgId = maxOf(lastMsgId, pr.latestMsgId, pr.messages.maxOfOrNull { it.id } ?: 0L)
+                if (nextMsgId > lastMsgId) {
+                    lastMsgId = NotifStateStore.advanceMsgId(app, nextMsgId)
+                }
+                if (!wasInitialized) {
+                    NotifStateStore.markBaselineInitialized(app, lastMsgId, lastNotifId)
+                }
+
                 if (pr.messages.isNotEmpty()) {
                     needRefreshConvList = true
                     for (m in pr.messages) {
-                        if (m.id > lastMsgId) {
-                            lastMsgId = m.id
-                            notifPrefs.edit().putLong("last_seen_msg_id", lastMsgId).apply()
+                        if (m.senderId == st.me.id) continue
+                        if (m.isRead) {
+                            NotifStateStore.markConversationRead(app, m.conversationId, m.id)
+                            continue
                         }
-                        if (m.senderId != st.me.id) {
-                            val isPing = m.msgType == "ping"
-                            val shouldPostStatusBar = !AppForegroundTracker.isForeground || activeCid != m.conversationId
-                            if (isPing) {
-                                PingAlertHelper.triggerPing(app)
-                                showSnack("⚡ PING! dari ${m.senderName}")
+                        if (!wasInitialized) continue
+                        if (NotifStateStore.isMessageReadOrShown(app, m.conversationId, m.id)) continue
+
+                        val isPing = m.msgType == "ping"
+                        val isViewingThisChat = AppForegroundTracker.isForeground && activeCid == m.conversationId
+                        NotifStateStore.markMsgShown(app, m.id)
+
+                        if (isPing) {
+                            PingAlertHelper.triggerPing(app)
+                            showSnack("⚡ PING! dari ${m.senderName}")
+                        }
+                        if (!isViewingThisChat) {
+                            val preview = when {
+                                isPing -> "⚡ PING!"
+                                m.msgType == "sticker" -> "🎨 Mengirim stiker"
+                                m.attachment != null -> "📎 ${m.attachment.originalName}"
+                                else -> m.body
                             }
-                            if (shouldPostStatusBar || isPing) {
-                                val preview = when {
-                                    isPing -> "⚡ PING!"
-                                    m.msgType == "sticker" -> "🎨 Mengirim stiker"
-                                    m.attachment != null -> "📎 ${m.attachment.originalName}"
-                                    else -> m.body
-                                }
-                                ChatNotificationHelper.showChatMessageNotification(
-                                    context = app,
-                                    conversationId = m.conversationId,
-                                    senderName = m.senderName,
-                                    body = preview,
-                                    isPing = isPing
-                                )
-                            }
+                            ChatNotificationHelper.showChatMessageNotification(
+                                context = app,
+                                conversationId = m.conversationId,
+                                senderName = m.senderName,
+                                body = preview,
+                                isPing = isPing
+                            )
+                        } else {
+                            // User is actively viewing this chat in foreground -> mark read & clear any tray notif
+                            NotifStateStore.markConversationRead(app, m.conversationId, m.id)
+                            ChatNotificationHelper.cancelConversationNotifications(app, m.conversationId)
                         }
                     }
                     if (activeCid > 0L) {
                         val incomingForActive = pr.messages.filter { it.conversationId == activeCid }
                         if (incomingForActive.isNotEmpty()) {
+                            incomingForActive.maxOfOrNull { it.id }?.let {
+                                NotifStateStore.markConversationRead(app, activeCid, it)
+                            }
                             _state.update { cur ->
                                 val existingIds = cur.messages.map { it.id }.toSet()
                                 val toAdd = incomingForActive.filter { it.id !in existingIds }

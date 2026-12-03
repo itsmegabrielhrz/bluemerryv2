@@ -90,6 +90,7 @@ fun AuthScreen(state: AppUiState, vm: BlueMerryViewModel) {
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
     ) {
         Column(
             modifier = Modifier
@@ -118,7 +119,9 @@ fun AuthScreen(state: AppUiState, vm: BlueMerryViewModel) {
             Spacer(Modifier.height(18.dp))
 
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp),
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {

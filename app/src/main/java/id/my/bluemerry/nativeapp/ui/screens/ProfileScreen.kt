@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -121,6 +122,7 @@ fun ProfileScreen(state: AppUiState, vm: BlueMerryViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -265,8 +267,9 @@ fun ProfileScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                 border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
                                 shadowElevation = 4.dp
                             ) {
+                                val qrBoxSize = (LocalConfiguration.current.screenWidthDp.dp - 96.dp).coerceIn(160.dp, 220.dp)
                                 Box(
-                                    modifier = Modifier.size(220.dp).padding(10.dp),
+                                    modifier = Modifier.size(qrBoxSize).padding(10.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (qrBitmap != null) {
@@ -542,7 +545,10 @@ fun ProfileScreen(state: AppUiState, vm: BlueMerryViewModel) {
                             }
                             Spacer(Modifier.height(8.dp))
                             Text("Privasi Last Seen", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 listOf("everyone" to "Semua", "contacts" to "Kontak", "nobody" to "Tutup").forEach { (k, lbl) ->
                                     FilterChip(selected = selLastSeen == k, onClick = { selLastSeen = k }, label = { Text(lbl, fontSize = 12.sp) })
                                 }

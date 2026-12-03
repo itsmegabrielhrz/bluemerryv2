@@ -25,6 +25,7 @@ object ChatNotificationHelper {
     const val CHANNEL_PING = "bm_ping_alerts"
     const val CHANNEL_GENERAL = "bm_general_notifs"
     const val EXTRA_CONVERSATION_ID = "extra_conversation_id"
+    const val EXTRA_NOTIF_ID = "extra_notif_id"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -74,6 +75,35 @@ object ChatNotificationHelper {
         return true
     }
 
+    private fun chatNotifId(conversationId: Long): Int = 30000 + (conversationId % 5000).toInt()
+    private fun pingNotifId(conversationId: Long): Int = 40000 + (conversationId % 5000).toInt()
+    private fun generalNotifId(notifId: Long): Int = 50000 + (notifId % 5000).toInt()
+
+    fun cancelConversationNotifications(context: Context, conversationId: Long) {
+        if (conversationId <= 0L) return
+        try {
+            val nm = NotificationManagerCompat.from(context)
+            nm.cancel(chatNotifId(conversationId))
+            nm.cancel(pingNotifId(conversationId))
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun cancelGeneralNotification(context: Context, notifId: Long) {
+        if (notifId <= 0L) return
+        try {
+            NotificationManagerCompat.from(context).cancel(generalNotifId(notifId))
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun cancelAllAppNotifications(context: Context) {
+        try {
+            NotificationManagerCompat.from(context).cancelAll()
+        } catch (_: Throwable) {
+        }
+    }
+
     fun showChatMessageNotification(
         context: Context,
         conversationId: Long,
@@ -110,7 +140,7 @@ object ChatNotificationHelper {
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setContentIntent(pi)
 
-        val notifId = if (isPing) (40000 + (conversationId % 5000).toInt()) else (30000 + (conversationId % 5000).toInt())
+        val notifId = if (isPing) pingNotifId(conversationId) else chatNotifId(conversationId)
         try {
             NotificationManagerCompat.from(context).notify(notifId, builder.build())
         } catch (_: SecurityException) {
@@ -128,6 +158,7 @@ object ChatNotificationHelper {
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NOTIF_ID, notifId)
         }
         val pi = PendingIntent.getActivity(
             context,
@@ -146,7 +177,7 @@ object ChatNotificationHelper {
             .setContentIntent(pi)
 
         try {
-            NotificationManagerCompat.from(context).notify(50000 + (notifId % 5000).toInt(), builder.build())
+            NotificationManagerCompat.from(context).notify(generalNotifId(notifId), builder.build())
         } catch (_: SecurityException) {
         }
     }

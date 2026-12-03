@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -40,10 +41,12 @@ import id.my.bluemerry.nativeapp.data.model.QrisConfig
 import id.my.bluemerry.nativeapp.data.model.ShopPurchase
 import id.my.bluemerry.nativeapp.ui.AppUiState
 import id.my.bluemerry.nativeapp.ui.BlueMerryViewModel
+import id.my.bluemerry.nativeapp.ui.theme.BbmHeaderDark
 import id.my.bluemerry.nativeapp.ui.theme.BmBlue
 import id.my.bluemerry.nativeapp.ui.theme.BmGold
 import id.my.bluemerry.nativeapp.ui.theme.BmOnline
 import id.my.bluemerry.nativeapp.ui.theme.BmPing
+import id.my.bluemerry.nativeapp.ui.theme.LocalIsBbmClassic
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -72,8 +75,15 @@ fun ShopScreen(state: AppUiState, vm: BlueMerryViewModel) {
         }
     }
 
+    val isBbm = LocalIsBbmClassic.current
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
+            colors = if (isBbm) TopAppBarDefaults.topAppBarColors(
+                containerColor = BbmHeaderDark,
+                titleContentColor = Color.White,
+                navigationIconContentColor = Color.White,
+                actionIconContentColor = Color.White
+            ) else TopAppBarDefaults.topAppBarColors(),
             navigationIcon = {
                 IconButton(onClick = { vm.closeShopScreen() }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
@@ -383,6 +393,7 @@ private fun QrisPaymentDialog(
     val totalFmt = formatCurrency(purchase.totalAmount, purchase.currency)
     val baseFmt = formatCurrency(purchase.amount, purchase.currency)
 
+    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.88f).dp
     Dialog(
         onDismissRequest = { if (!uploading) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -390,8 +401,9 @@ private fun QrisPaymentDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 20.dp)
-                .heightIn(max = 720.dp),
+                .widthIn(max = 520.dp)
+                .padding(horizontal = 14.dp, vertical = 16.dp)
+                .heightIn(max = maxDialogHeight),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp

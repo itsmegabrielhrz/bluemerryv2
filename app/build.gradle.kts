@@ -8,14 +8,28 @@ val bluemerryUrl = (providers.gradleProperty("BLUEMERRY_URL").orNull ?: "https:/
 val updateCheckUrl = (providers.gradleProperty("UPDATE_CHECK_URL").orNull ?: "").trim()
 val oneSignalAppId = (providers.gradleProperty("ONESIGNAL_APP_ID").orNull ?: "").trim()
 val googleWebClientId = (providers.gradleProperty("GOOGLE_WEB_CLIENT_ID").orNull ?: "").trim()
-val appVerName = (providers.gradleProperty("APP_VERSION_NAME").orNull ?: "2.9.3").trim().removePrefix("v")
-val appVerCode = (providers.gradleProperty("APP_VERSION_CODE").orNull ?: "20903").trim().toIntOrNull() ?: 20903
+val appVerName = (providers.gradleProperty("APP_VERSION_NAME").orNull ?: "2.9.4").trim().removePrefix("v")
+val appVerCode = (providers.gradleProperty("APP_VERSION_CODE").orNull ?: "20904").trim().toIntOrNull() ?: 20904
 
-val releaseStoreFile = (providers.gradleProperty("RELEASE_STORE_FILE").orNull ?: System.getenv("RELEASE_STORE_FILE") ?: "").trim()
+val releaseStoreFileRaw = (providers.gradleProperty("RELEASE_STORE_FILE").orNull ?: System.getenv("RELEASE_STORE_FILE") ?: "").trim()
 val releaseStorePassword = (providers.gradleProperty("RELEASE_STORE_PASSWORD").orNull ?: System.getenv("RELEASE_STORE_PASSWORD") ?: "").trim()
 val releaseKeyAlias = (providers.gradleProperty("RELEASE_KEY_ALIAS").orNull ?: System.getenv("RELEASE_KEY_ALIAS") ?: "").trim()
 val releaseKeyPassword = (providers.gradleProperty("RELEASE_KEY_PASSWORD").orNull ?: System.getenv("RELEASE_KEY_PASSWORD") ?: "").trim()
-val hasReleaseKeystore = releaseStoreFile.isNotEmpty() && file(releaseStoreFile).exists() && releaseStorePassword.isNotEmpty() && releaseKeyAlias.isNotEmpty()
+
+fun resolveKeystoreFile(path: String): java.io.File? {
+    if (path.isBlank()) return null
+    val direct = java.io.File(path)
+    if (direct.isAbsolute && direct.exists()) return direct
+    val fromRoot = rootProject.file(path)
+    if (fromRoot.exists()) return fromRoot
+    val fromApp = file(path)
+    if (fromApp.exists()) return fromApp
+    return null
+}
+
+val resolvedReleaseStoreFile = resolveKeystoreFile(releaseStoreFileRaw)
+    ?: rootProject.file("keystore/bluemerry-release.jks").takeIf { it.exists() }
+val hasReleaseKeystore = resolvedReleaseStoreFile != null && releaseStorePassword.isNotEmpty() && releaseKeyAlias.isNotEmpty()
 
 android {
     namespace = "id.my.bluemerry.nativeapp"
@@ -37,10 +51,12 @@ android {
     signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {
-                storeFile = file(releaseStoreFile)
+                storeFile = resolvedReleaseStoreFile
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword.ifEmpty { releaseStorePassword }
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
@@ -48,12 +64,18 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
+            // If a permanent release keystore is configured, sign debug with it too
+            // so switching between debug & release APKs never causes package conflict
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         release {
             isMinifyEnabled = false
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
+                logger.warn("WARNING: RELEASE_STORE_FILE / Keystore secrets not set! Signing release APK with ephemeral debug keystore. Future updates will conflict until a persistent Release Keystore is configured.")
                 signingConfigs.getByName("debug")
             }
             proguardFiles(
