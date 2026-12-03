@@ -19,13 +19,13 @@ on:
         required: false
         default: ''
       release_version:
-        description: 'Publikasikan ke GitHub Release? Isi nomor versi (mis. 2.9.2), kosongkan jika hanya build biasa'
+        description: 'Publikasikan ke GitHub Release? Isi nomor versi (mis. 2.9.3), kosongkan jika hanya build biasa'
         required: false
         default: ''
       release_notes:
         description: 'Catatan pembaruan / changelog singkat'
         required: false
-        default: 'BlueMerry v2.9.2: Profil terpisah + Tab Setting, QR Code asli & scanner, Google Login/Register, Captcha Gambar, dan Tema Klasik BBM Old'
+        default: 'BlueMerry v2.9.3: Profil terpisah + Tab Setting, QR Code asli & scanner, Google Login/Register, Captcha Gambar, dan Tema Klasik BBM Old'
 
 permissions:
   contents: write
@@ -83,13 +83,13 @@ jobs:
             VER="${VER#v}"
             SHOULD_RELEASE="true"
           else
-            VER="2.9.2"
+            VER="2.9.3"
           fi
 
           IFS='.' read -r MAJ MIN PAT <<< "$VER"
           MAJ=${MAJ:-2}
           MIN=${MIN:-9}
-          PAT=${PAT:-2}
+          PAT=${PAT:-3}
           PAT=${PAT%%-*}
           VCODE=$((MAJ * 10000 + MIN * 100 + PAT))
 
