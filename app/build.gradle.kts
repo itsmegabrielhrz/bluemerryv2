@@ -1,3 +1,4 @@
+import java.io.File
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -16,9 +17,9 @@ val releaseStorePassword = (providers.gradleProperty("RELEASE_STORE_PASSWORD").o
 val releaseKeyAlias = (providers.gradleProperty("RELEASE_KEY_ALIAS").orNull ?: System.getenv("RELEASE_KEY_ALIAS") ?: "").trim()
 val releaseKeyPassword = (providers.gradleProperty("RELEASE_KEY_PASSWORD").orNull ?: System.getenv("RELEASE_KEY_PASSWORD") ?: "").trim()
 
-fun resolveKeystoreFile(path: String): java.io.File? {
+fun resolveKeystoreFile(path: String): File? {
     if (path.isBlank()) return null
-    val direct = java.io.File(path)
+    val direct = File(path)
     if (direct.isAbsolute && direct.exists()) return direct
     val fromRoot = rootProject.file(path)
     if (fromRoot.exists()) return fromRoot
