@@ -1,2 +1,0 @@
--keepattributes Signature, InnerClasses, EnclosingMethod
--keep class id.my.bluemerry.nativeapp.data.model.** { *; }
