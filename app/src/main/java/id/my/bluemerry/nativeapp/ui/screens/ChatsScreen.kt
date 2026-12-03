@@ -1,5 +1,6 @@
 package id.my.bluemerry.nativeapp.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,12 +61,12 @@ fun ChatsScreen(state: AppUiState, vm: BlueMerryViewModel) {
                     Text(
                         text = "PIN: ${state.me.pin}",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isBbm) Color(0xFFD6DCE5) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             actions = {
-                IconButton(onClick = { vm.selectTab(MainTab.MENU) }) {
+                IconButton(onClick = { vm.openActivityScreen() }) {
                     Icon(Icons.Filled.SportsEsports, contentDescription = "Aktivitas Realtime")
                 }
                 IconButton(onClick = { vm.refreshConversations() }) {
@@ -102,7 +103,7 @@ fun ChatsScreen(state: AppUiState, vm: BlueMerryViewModel) {
             placeholder = { Text("Cari percakapan atau PIN...") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(if (isBbm) 6.dp else 14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -139,8 +140,9 @@ fun ChatsScreen(state: AppUiState, vm: BlueMerryViewModel) {
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(if (isBbm) 4.dp else 14.dp),
                         color = MaterialTheme.colorScheme.surface,
+                        border = if (isBbm) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { vm.openConversation(conv) }

@@ -10,7 +10,9 @@ import coil.decode.ImageDecoderDecoder
 import coil.decode.SvgDecoder
 import com.onesignal.OneSignal
 import id.my.bluemerry.nativeapp.data.network.BlueMerryApiClient
+import id.my.bluemerry.nativeapp.service.BackgroundNotifWorker
 import id.my.bluemerry.nativeapp.service.SpotifyBroadcastTracker
+import id.my.bluemerry.nativeapp.util.ChatNotificationHelper
 
 class BlueMerryApp : Application(), ImageLoaderFactory {
 
@@ -25,6 +27,8 @@ class BlueMerryApp : Application(), ImageLoaderFactory {
         super.onCreate()
         api = BlueMerryApiClient(this)
         removeLegacyDetectorNotificationChannel()
+        ChatNotificationHelper.ensureChannels(this)
+        BackgroundNotifWorker.schedule(this)
         SpotifyBroadcastTracker.register(this)
 
         val appId = BuildConfig.ONESIGNAL_APP_ID.trim()

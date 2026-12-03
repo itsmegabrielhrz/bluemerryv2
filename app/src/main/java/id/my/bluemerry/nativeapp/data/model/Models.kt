@@ -229,6 +229,7 @@ data class PeerActivityUpdate(
 
 data class PollResult(
     val messages: List<ChatMessage>,
+    val notifications: List<NotificationItem> = emptyList(),
     val receiptUpdates: Map<Long, String>,
     val typingUsers: List<String>,
     val unreadNotifications: Int,
@@ -242,7 +243,8 @@ data class ApiResult<T>(
     val ok: Boolean,
     val data: T? = null,
     val error: String = "",
-    val message: String = ""
+    val message: String = "",
+    val httpCode: Int = 200
 )
 
 data class QrisConfig(
@@ -329,4 +331,60 @@ data class UserSettingsData(
     val privacyReadReceipts: Boolean = true,
     val shareActivity: Boolean = true,
     val autoPostActivity: Boolean = true
+)
+
+
+// ==================== ADMIN PANEL MODELS ====================
+
+data class AdminDashboardMetrics(
+    val totalUsers: Int = 0,
+    val newUsers7d: Int = 0,
+    val activeUsers: Int = 0,
+    val onlineUsers: Int = 0,
+    val totalGroups: Int = 0,
+    val totalChannels: Int = 0,
+    val totalPosts: Int = 0,
+    val aggregateMessages: Int = 0,
+    val aggregatePings: Int = 0,
+    val openReports: Int = 0,
+    val phpVersion: String = "",
+    val httpsEnabled: Boolean = true,
+    val pushEnabled: Boolean = false
+)
+
+data class AdminUserRow(
+    val id: Long,
+    val pin: String,
+    val displayName: String,
+    val email: String,
+    val status: String,
+    val isVerifiedBadge: Boolean = false,
+    val badgeLabel: String = "",
+    val isPremium: Boolean = false,
+    val roles: List<String> = emptyList()
+)
+
+data class AdminPurchaseRow(
+    val id: Long,
+    val userName: String,
+    val userPin: String,
+    val itemName: String,
+    val totalAmount: Double,
+    val uniqueCode: Int,
+    val status: String,
+    val hasProof: Boolean,
+    val proofUrl: String? = null,
+    val payerName: String = "",
+    val payerNote: String = "",
+    val createdAt: String = ""
+)
+
+data class AdminSystemSettings(
+    val siteName: String = "BlueMerry",
+    val registrationMode: String = "open",
+    val captchaMode: String = "image",
+    val maintenanceMode: Boolean = false,
+    val googleOAuthEnabled: Boolean = false,
+    val googleClientId: String = "",
+    val googleHasSecret: Boolean = false
 )

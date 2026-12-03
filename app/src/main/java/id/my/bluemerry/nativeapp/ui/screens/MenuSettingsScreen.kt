@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -48,6 +49,7 @@ fun MenuSettingsScreen(state: AppUiState, vm: BlueMerryViewModel) {
 
     val themeBadge = when (state.appTheme) {
         "bbm_classic" -> "📟 BBM Old"
+        "bbm_classic_dark" -> "📟 BBM Dark"
         "light" -> "☀️ Terang"
         else -> "🌙 Gelap"
     }
@@ -225,6 +227,15 @@ fun MenuSettingsScreen(state: AppUiState, vm: BlueMerryViewModel) {
                         subtitle = "Lihat pemberitahuan PING!, pesan & keamanan",
                         onClick = { vm.openNotificationsScreen() }
                     )
+                    if (me.canAccessAdmin || me.isOwner) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                        MenuTileRow(
+                            icon = Icons.Filled.AdminPanelSettings,
+                            title = "🛡️ Admin Panel",
+                            subtitle = "Dashboard, kelola pengguna, verifikasi QRIS & Google OAuth",
+                            onClick = { vm.openAdminScreen() }
+                        )
+                    }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                     MenuTileRow(
                         icon = Icons.Filled.SystemUpdate,

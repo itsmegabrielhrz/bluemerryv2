@@ -482,7 +482,8 @@ fun ProfileScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                 listOf(
                                     Triple("light", "☀️ Modern Terang", "Bersih, cerah, dan segar"),
                                     Triple("dark", "🌙 Modern Gelap", "Nyaman di mata saat malam"),
-                                    Triple("bbm_classic", "📟 Klasik BBM Old", "Header metalik gelap, bubble kotak & badge D/R retro")
+                                    Triple("bbm_classic", "📟 Klasik BBM Old (Terang)", "Header metalik gelap, bubble kotak & badge D/R retro"),
+                                    Triple("bbm_classic_dark", "📟 Klasik BBM Old (Gelap)", "Nuansa BlackBerry retro dengan mode gelap nyaman di mata")
                                 ).forEach { (key, title, desc) ->
                                     val selected = selTheme == key
                                     Surface(
@@ -494,7 +495,7 @@ fun ProfileScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                         ),
                                         onClick = {
                                             selTheme = key
-                                            vm.setAppTheme(key, syncServer = false)
+                                            vm.setAppTheme(key, syncServer = true)
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -504,7 +505,7 @@ fun ProfileScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                         ) {
                                             RadioButton(selected = selected, onClick = {
                                                 selTheme = key
-                                                vm.setAppTheme(key, syncServer = false)
+                                                vm.setAppTheme(key, syncServer = true)
                                             })
                                             Spacer(Modifier.width(8.dp))
                                             Column {

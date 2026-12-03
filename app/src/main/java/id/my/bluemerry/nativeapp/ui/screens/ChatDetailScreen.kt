@@ -53,7 +53,12 @@ import id.my.bluemerry.nativeapp.ui.theme.BbmPingRed
 import id.my.bluemerry.nativeapp.ui.theme.BmBlue
 import id.my.bluemerry.nativeapp.ui.theme.BmCyan
 import id.my.bluemerry.nativeapp.ui.theme.BmPing
+import id.my.bluemerry.nativeapp.ui.theme.BbmDarkMineBorder
+import id.my.bluemerry.nativeapp.ui.theme.BbmDarkMineBubble
+import id.my.bluemerry.nativeapp.ui.theme.BbmDarkPeerBorder
+import id.my.bluemerry.nativeapp.ui.theme.BbmDarkPeerBubble
 import id.my.bluemerry.nativeapp.ui.theme.LocalIsBbmClassic
+import id.my.bluemerry.nativeapp.ui.theme.LocalIsBbmDark
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -61,15 +66,18 @@ fun ChatDetailScreen(state: AppUiState, vm: BlueMerryViewModel) {
     val conv = state.activeConversation ?: return
     val isPrivate = conv.type == "private"
     val isBbm = LocalIsBbmClassic.current
+    val isBbmDark = LocalIsBbmDark.current
     var inputText by remember(conv.id) { mutableStateOf("") }
     var showStickerTray by remember { mutableStateOf(false) }
     var activePackSlug by remember { mutableStateOf("all") }
     var selectedMsgForAction by remember { mutableStateOf<ChatMessage?>(null) }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(state.messages.size) {
-        if (state.messages.isNotEmpty()) {
-            listState.animateScrollToItem(state.messages.size - 1)
+    val reversedMessages = remember(state.messages) { state.messages.asReversed() }
+    val newestMsgId = state.messages.lastOrNull()?.id ?: 0L
+    LaunchedEffect(conv.id, newestMsgId) {
+        if (reversedMessages.isNotEmpty() && listState.firstVisibleItemIndex <= 3) {
+            listState.scrollToItem(0)
         }
     }
 
@@ -123,7 +131,7 @@ fun ChatDetailScreen(state: AppUiState, vm: BlueMerryViewModel) {
                             Text(
                                 text = subtitle,
                                 fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isBbm) Color(0xFFD6DCE5) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
                             )
                             if (isPrivate && conv.peer?.activity != null) {
@@ -198,7 +206,7 @@ fun ChatDetailScreen(state: AppUiState, vm: BlueMerryViewModel) {
                         onValueChange = { inputText = it },
                         placeholder = { Text("Tulis pesan...", fontSize = 14.sp) },
                         maxLines = 4,
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(if (isBbm) 6.dp else 22.dp),
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(6.dp))
@@ -209,7 +217,10 @@ fun ChatDetailScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                 inputText = ""
                             }
                         },
-                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = BmBlue)
+                        shape = RoundedCornerShape(if (isBbm) 6.dp else 999.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = if (isBbm) BbmBlue else BmBlue
+                        )
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Kirim", tint = Color.White)
                     }
@@ -219,14 +230,15 @@ fun ChatDetailScreen(state: AppUiState, vm: BlueMerryViewModel) {
     ) { innerPadding ->
         LazyColumn(
             state = listState,
+            reverseLayout = true,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)
         ) {
-            items(state.messages, key = { it.id }) { msg ->
+            items(reversedMessages, key = { it.id }) { msg ->
                 val isMine = msg.senderId == state.me.id
                 val isSticker = !msg.recalled && msg.msgType == "sticker" && !msg.stickerAssetUrl.isNullOrBlank()
                 val isPing = !msg.recalled && msg.msgType == "ping"
@@ -260,6 +272,8 @@ fun ChatDetailScreen(state: AppUiState, vm: BlueMerryViewModel) {
                     } else {
                         val bubbleColor = when {
                             isPing -> Color(0xFFFFE4E6)
+                            isBbmDark && isMine -> BbmDarkMineBubble
+                            isBbmDark && !isMine -> BbmDarkPeerBubble
                             isBbm && isMine -> BbmMineBubble
                             isBbm && !isMine -> BbmPeerBubble
                             isMine -> BmBlue
@@ -267,12 +281,15 @@ fun ChatDetailScreen(state: AppUiState, vm: BlueMerryViewModel) {
                         }
                         val textColor = when {
                             isPing -> if (isBbm) BbmPingRed else Color(0xFFBE123C)
+                            isBbmDark -> Color(0xFFF1F5F9)
                             isBbm && isMine -> Color(0xFF0D1B2A)
                             isMine -> Color.White
                             else -> MaterialTheme.colorScheme.onSurface
                         }
                         val bubbleBorder = when {
                             isPing && isBbm -> BorderStroke(1.5.dp, BbmPingRed)
+                            isBbmDark && isMine -> BorderStroke(1.dp, BbmDarkMineBorder)
+                            isBbmDark -> BorderStroke(1.dp, BbmDarkPeerBorder)
                             isBbm && isMine -> BorderStroke(1.dp, BbmMineBorder)
                             isBbm -> BorderStroke(1.dp, BbmPeerBorder)
                             else -> null

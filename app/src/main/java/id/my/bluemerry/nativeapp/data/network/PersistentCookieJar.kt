@@ -20,15 +20,31 @@ class PersistentCookieJar(context: Context) : CookieJar {
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         synchronized(lock) {
             val now = System.currentTimeMillis()
+            var changed = false
             for (c in cookies) {
                 val key = "${c.domain}|${c.path}|${c.name}"
-                if (c.expiresAt <= now) {
-                    store.remove(key)
+                if (c.value.isBlank() || c.value.equals("deleted", ignoreCase = true) || c.expiresAt <= now) {
+                    if (store.remove(key) != null) changed = true
                 } else {
-                    store[key] = c
+                    // Persist session cookies (e.g. BLUEMERRY_SESSID) with 90-day client retention
+                    val persistedCookie = if (!c.persistent) {
+                        val b = Cookie.Builder()
+                            .name(c.name)
+                            .value(c.value)
+                            .expiresAt(now + 90L * 24L * 60L * 60L * 1000L)
+                            .path(c.path)
+                        if (c.hostOnly) b.hostOnlyDomain(c.domain) else b.domain(c.domain)
+                        if (c.secure) b.secure()
+                        if (c.httpOnly) b.httpOnly()
+                        b.build()
+                    } else {
+                        c
+                    }
+                    store[key] = persistedCookie
+                    changed = true
                 }
             }
-            persistToDisk()
+            if (changed) persistToDisk()
         }
     }
 
@@ -52,10 +68,17 @@ class PersistentCookieJar(context: Context) : CookieJar {
         }
     }
 
+    fun hasSessionCookies(): Boolean {
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            return store.values.any { it.expiresAt > now && (it.name == "bm_remember" || it.name == "BLUEMERRY_SESSID") }
+        }
+    }
+
     fun clearAll() {
         synchronized(lock) {
             store.clear()
-            prefs.edit().remove("cookies_json").apply()
+            prefs.edit().remove("cookies_json").commit()
         }
     }
 
@@ -74,7 +97,8 @@ class PersistentCookieJar(context: Context) : CookieJar {
             }
             arr.put(obj)
         }
-        prefs.edit().putString("cookies_json", arr.toString()).apply()
+        // Synchronous commit so cookies are never lost when app is swiped closed
+        prefs.edit().putString("cookies_json", arr.toString()).commit()
     }
 
     private fun loadFromDisk() {

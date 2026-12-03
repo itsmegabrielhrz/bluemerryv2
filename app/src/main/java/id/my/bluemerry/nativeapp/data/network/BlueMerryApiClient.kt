@@ -77,13 +77,79 @@ class BlueMerryApiClient(private val context: Context) {
         prefs.edit().putString("google_web_client_id", clientId.trim()).apply()
     }
 
+    fun hasLocalThemePreference(): Boolean {
+        return prefs.contains("app_theme")
+    }
+
     fun getSavedTheme(): String {
         return prefs.getString("app_theme", "dark")?.trim().orEmpty().ifBlank { "dark" }
     }
 
     fun setSavedTheme(theme: String) {
-        val clean = if (theme in listOf("light", "dark", "bbm_classic")) theme else "dark"
-        prefs.edit().putString("app_theme", clean).apply()
+        val clean = if (theme in listOf("light", "dark", "bbm_classic", "bbm_classic_dark")) theme else "dark"
+        prefs.edit().putString("app_theme", clean).commit()
+    }
+
+    fun saveCachedSession(user: UserProfile) {
+        if (user.id <= 0L) return
+        val obj = JSONObject().apply {
+            put("id", user.id)
+            put("pin", user.pin)
+            put("username", user.username)
+            put("email", user.email)
+            put("display_name", user.displayName)
+            put("personal_message", user.personalMessage)
+            put("presence_status", user.presenceStatus)
+            put("avatar_url", user.avatarUrl ?: "")
+            put("avatar_is_animated", user.avatarIsAnimated)
+            put("is_verified_badge", user.isVerifiedBadge)
+            put("badge_label", user.badgeLabel)
+            put("is_premium", user.isPremium)
+            put("premium_until", user.premiumUntil ?: "")
+            put("share_activity", user.shareActivity)
+            put("auto_post_activity", user.autoPostActivity)
+            put("theme", user.theme)
+            put("auth_provider", user.authProvider)
+            put("can_access_admin", user.canAccessAdmin)
+            put("is_owner", user.isOwner)
+        }
+        prefs.edit().putString("cached_user_session", obj.toString()).commit()
+    }
+
+    fun loadCachedSession(): UserProfile? {
+        val raw = prefs.getString("cached_user_session", null) ?: return null
+        return try {
+            val u = JSONObject(raw)
+            val id = u.optLong("id", 0L)
+            if (id <= 0L) return null
+            UserProfile(
+                id = id,
+                pin = u.optString("pin"),
+                username = u.optString("username"),
+                email = u.optString("email"),
+                displayName = u.optString("display_name", "Pengguna"),
+                personalMessage = u.optString("personal_message"),
+                presenceStatus = u.optString("presence_status", "available"),
+                avatarUrl = u.optString("avatar_url").takeIf { it.isNotBlank() },
+                avatarIsAnimated = u.optBoolean("avatar_is_animated", false),
+                isVerifiedBadge = u.optBoolean("is_verified_badge", false),
+                badgeLabel = u.optString("badge_label"),
+                isPremium = u.optBoolean("is_premium", false),
+                premiumUntil = u.optString("premium_until").takeIf { it.isNotBlank() },
+                shareActivity = u.optBoolean("share_activity", true),
+                autoPostActivity = u.optBoolean("auto_post_activity", true),
+                theme = u.optString("theme", getSavedTheme()),
+                authProvider = u.optString("auth_provider", "local"),
+                canAccessAdmin = u.optBoolean("can_access_admin", false),
+                isOwner = u.optBoolean("is_owner", false)
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun clearCachedSession() {
+        prefs.edit().remove("cached_user_session").commit()
     }
 
     suspend fun checkAppUpdate(customUrl: String = getUpdateCheckUrl()): ApiResult<AppUpdateInfo> =
@@ -302,7 +368,7 @@ class BlueMerryApiClient(private val context: Context) {
     suspend fun getMe(): ApiResult<UserProfile> {
         val (code, j) = requestJson("GET", "/api/auth/me")
         if (code == 401 || !j.optBoolean("ok")) {
-            return ApiResult(false, error = j.optString("error", "Sesi berakhir"))
+            return ApiResult(false, error = j.optString("error", "Sesi berakhir"), httpCode = code)
         }
         if (csrfToken.isBlank()) {
             refreshCsrfToken(preferAppPage = true)
@@ -321,6 +387,7 @@ class BlueMerryApiClient(private val context: Context) {
     suspend fun logout(): ApiResult<Unit> {
         requestJson("POST", "/api/auth/logout", JSONObject())
         cookieJar.clearAll()
+        clearCachedSession()
         csrfToken = ""
         return ApiResult(true, Unit)
     }
@@ -1156,11 +1223,23 @@ class BlueMerryApiClient(private val context: Context) {
         }
 
         var latestNotif = lastNotifId
+        val parsedNotifs = mutableListOf<NotificationItem>()
         val nArr = j.optJSONArray("notifications")
         if (nArr != null) {
             for (i in 0 until nArr.length()) {
-                val nid = nArr.optJSONObject(i)?.optLong("id") ?: 0L
+                val n = nArr.optJSONObject(i) ?: continue
+                val nid = n.optLong("id", 0L)
                 if (nid > latestNotif) latestNotif = nid
+                parsedNotifs.add(
+                    NotificationItem(
+                        id = nid,
+                        type = n.optString("type"),
+                        title = n.optString("title"),
+                        body = n.optString("body"),
+                        isRead = n.optInt("is_read", 0) == 1 || n.optBoolean("is_read"),
+                        createdAt = n.optString("created_at")
+                    )
+                )
             }
         }
 
@@ -1183,6 +1262,7 @@ class BlueMerryApiClient(private val context: Context) {
             true,
             PollResult(
                 messages = msgs,
+                notifications = parsedNotifs,
                 receiptUpdates = receipts,
                 typingUsers = typing,
                 unreadNotifications = j.optInt("unread_notifications", 0),
@@ -1192,6 +1272,152 @@ class BlueMerryApiClient(private val context: Context) {
                 myActivity = parseActivity(j.optJSONObject("my_activity"))
             )
         )
+    }
+
+
+    // ==================== ADMIN PANEL API ====================
+
+    suspend fun getAdminDashboard(): ApiResult<AdminDashboardMetrics> {
+        val (code, j) = requestJson("GET", "/api/admin/dashboard")
+        if (!j.optBoolean("ok")) return ApiResult(false, error = j.optString("error", "Akses ditolak"), httpCode = code)
+        val m = j.optJSONObject("metrics") ?: JSONObject()
+        val h = j.optJSONObject("health") ?: JSONObject()
+        return ApiResult(
+            true,
+            AdminDashboardMetrics(
+                totalUsers = m.optInt("total_users", 0),
+                newUsers7d = m.optInt("new_users_7d", 0),
+                activeUsers = m.optInt("active_users", 0),
+                onlineUsers = m.optInt("online_users", 0),
+                totalGroups = m.optInt("total_groups", 0),
+                totalChannels = m.optInt("total_channels", 0),
+                totalPosts = m.optInt("total_posts", 0),
+                aggregateMessages = m.optInt("aggregate_messages", 0),
+                aggregatePings = m.optInt("aggregate_pings", 0),
+                openReports = m.optInt("open_reports", 0),
+                phpVersion = h.optString("php_version", ""),
+                httpsEnabled = h.optBoolean("https", true),
+                pushEnabled = h.optBoolean("push_enabled", false)
+            )
+        )
+    }
+
+    suspend fun getAdminUsers(query: String = ""): ApiResult<List<AdminUserRow>> {
+        val qs = if (query.isNotBlank()) "?q=${enc(query.trim())}" else ""
+        val (code, j) = requestJson("GET", "/api/admin/users$qs")
+        if (!j.optBoolean("ok")) return ApiResult(false, error = j.optString("error", "Gagal memuat pengguna"), httpCode = code)
+        val arr = j.optJSONArray("users") ?: JSONArray()
+        val list = mutableListOf<AdminUserRow>()
+        for (i in 0 until arr.length()) {
+            val u = arr.optJSONObject(i) ?: continue
+            val rolesArr = u.optJSONArray("roles")
+            val roleNames = mutableListOf<String>()
+            if (rolesArr != null) {
+                for (r in 0 until rolesArr.length()) {
+                    rolesArr.optJSONObject(r)?.optString("slug")?.takeIf { it.isNotBlank() }?.let { roleNames.add(it) }
+                }
+            }
+            list.add(
+                AdminUserRow(
+                    id = u.optLong("id"),
+                    pin = u.optString("pin"),
+                    displayName = u.optString("display_name", "Pengguna"),
+                    email = u.optString("email"),
+                    status = u.optString("status", "active"),
+                    isVerifiedBadge = u.optInt("is_verified_badge", 0) == 1 || u.optBoolean("is_verified_badge"),
+                    badgeLabel = u.optString("badge_label").takeIf { it != "null" }.orEmpty(),
+                    isPremium = u.optBoolean("is_premium_active") || u.optInt("is_premium", 0) == 1 || u.optBoolean("is_premium"),
+                    roles = roleNames
+                )
+            )
+        }
+        return ApiResult(true, list)
+    }
+
+    suspend fun adminUserAction(
+        userId: Long,
+        action: String,
+        extra: Map<String, Any?> = emptyMap()
+    ): ApiResult<String> {
+        val payload = JSONObject().put("action", action)
+        for ((k, v) in extra) {
+            if (v != null) payload.put(k, v)
+        }
+        val (code, j) = requestJson("POST", "/api/admin/users/$userId/action", payload)
+        return if (j.optBoolean("ok")) {
+            ApiResult(true, j.optString("message", "Aksi berhasil dijalankan!"))
+        } else {
+            ApiResult(false, error = j.optString("error", "Gagal menjalankan aksi"), httpCode = code)
+        }
+    }
+
+    suspend fun getAdminPurchases(): ApiResult<List<AdminPurchaseRow>> {
+        val (code, j) = requestJson("GET", "/api/admin/stickers-shop")
+        if (!j.optBoolean("ok")) return ApiResult(false, error = j.optString("error", "Gagal memuat transaksi"), httpCode = code)
+        val arr = j.optJSONArray("purchases") ?: JSONArray()
+        val list = mutableListOf<AdminPurchaseRow>()
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            val proofRaw = p.optString("proof_url").takeIf { it.isNotBlank() && it != "null" }
+            list.add(
+                AdminPurchaseRow(
+                    id = p.optLong("id"),
+                    userName = p.optString("user_name", "Pengguna"),
+                    userPin = p.optString("user_pin"),
+                    itemName = p.optString("item_name", "Item"),
+                    totalAmount = p.optDouble("total_amount", p.optDouble("amount", 0.0)),
+                    uniqueCode = p.optInt("unique_code", 0),
+                    status = p.optString("status", "pending"),
+                    hasProof = p.optBoolean("has_proof", false) || !proofRaw.isNullOrBlank(),
+                    proofUrl = resolveUrl(proofRaw),
+                    payerName = p.optString("payer_name").takeIf { it != "null" }.orEmpty(),
+                    payerNote = p.optString("payer_note").takeIf { it != "null" }.orEmpty(),
+                    createdAt = p.optString("created_at").takeIf { it != "null" }.orEmpty()
+                )
+            )
+        }
+        return ApiResult(true, list)
+    }
+
+    suspend fun adminPurchaseAction(purchaseId: Long, status: String, reason: String = ""): ApiResult<Unit> {
+        val payload = JSONObject().put("status", status).put("reason", reason)
+        val (code, j) = requestJson("POST", "/api/admin/purchases/$purchaseId/action", payload)
+        return ApiResult(j.optBoolean("ok"), Unit, j.optString("error", "Gagal memperbarui status"), httpCode = code)
+    }
+
+    suspend fun getAdminSettings(): ApiResult<AdminSystemSettings> {
+        val (code, j) = requestJson("GET", "/api/admin/settings")
+        if (!j.optBoolean("ok")) return ApiResult(false, error = j.optString("error", "Gagal memuat pengaturan admin"), httpCode = code)
+        val s = j.optJSONObject("settings") ?: JSONObject()
+        return ApiResult(
+            true,
+            AdminSystemSettings(
+                siteName = s.optString("site_name", "BlueMerry"),
+                registrationMode = s.optString("registration_mode", "open"),
+                captchaMode = s.optString("captcha_mode", "image"),
+                maintenanceMode = s.optString("maintenance_mode", "0") == "1",
+                googleOAuthEnabled = s.optString("google_oauth_enabled", "0") == "1",
+                googleClientId = s.optString("google_client_id", ""),
+                googleHasSecret = s.optString("google_has_client_secret", "0") == "1"
+            )
+        )
+    }
+
+    suspend fun saveAdminSettings(settings: AdminSystemSettings, googleClientSecret: String = ""): ApiResult<Unit> {
+        val sObj = JSONObject().apply {
+            put("site_name", settings.siteName.trim())
+            put("registration_mode", settings.registrationMode)
+            put("captcha_mode", settings.captchaMode)
+            put("maintenance_mode", if (settings.maintenanceMode) "1" else "0")
+            put("google_oauth_enabled", if (settings.googleOAuthEnabled) "1" else "0")
+            put("google_client_id", settings.googleClientId.trim())
+            if (googleClientSecret.isNotBlank()) {
+                put("google_client_secret", googleClientSecret.trim())
+            }
+        }
+        val payload = JSONObject().put("settings", sObj)
+        val (code, j) = requestJson("POST", "/api/admin/settings", payload)
+        return ApiResult(j.optBoolean("ok"), Unit, j.optString("error", "Gagal menyimpan pengaturan admin"), httpCode = code)
     }
 
     // ==================== JSON PARSERS ====================

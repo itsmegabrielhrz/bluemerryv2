@@ -10,6 +10,8 @@ import id.my.bluemerry.nativeapp.BlueMerryApp
 import id.my.bluemerry.nativeapp.BuildConfig
 import id.my.bluemerry.nativeapp.data.model.*
 import id.my.bluemerry.nativeapp.service.SpotifyBroadcastTracker
+import id.my.bluemerry.nativeapp.util.AppForegroundTracker
+import id.my.bluemerry.nativeapp.util.ChatNotificationHelper
 import id.my.bluemerry.nativeapp.util.PingAlertHelper
 import id.my.bluemerry.nativeapp.util.QrCodeUtil
 import kotlinx.coroutines.Job
@@ -38,6 +40,12 @@ data class AppUiState(
     val showProfileScreen: Boolean = false,
     val profileTabIndex: Int = 0,
     val showActivityScreen: Boolean = false,
+    val showAdminScreen: Boolean = false,
+    val adminLoading: Boolean = false,
+    val adminMetrics: AdminDashboardMetrics = AdminDashboardMetrics(),
+    val adminUsers: List<AdminUserRow> = emptyList(),
+    val adminPurchases: List<AdminPurchaseRow> = emptyList(),
+    val adminSettings: AdminSystemSettings = AdminSystemSettings(),
     val shopLoading: Boolean = false,
     val proofUploading: Boolean = false,
     val avatarUploading: Boolean = false,
@@ -161,14 +169,16 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setAppTheme(theme: String, syncServer: Boolean = true) {
-        val clean = if (theme in listOf("light", "dark", "bbm_classic")) theme else "dark"
+        val clean = if (theme in listOf("light", "dark", "bbm_classic", "bbm_classic_dark")) theme else "dark"
         api.setSavedTheme(clean)
         _state.update {
+            val updatedMe = it.me.copy(theme = clean)
+            if (updatedMe.id > 0L) api.saveCachedSession(updatedMe)
             it.copy(
                 appTheme = clean,
-                darkTheme = clean == "dark",
+                darkTheme = clean == "dark" || clean == "bbm_classic_dark",
                 userSettings = it.userSettings.copy(theme = clean),
-                me = it.me.copy(theme = clean)
+                me = updatedMe
             )
         }
         if (syncServer && _state.value.isLoggedIn) {
@@ -178,24 +188,62 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleDarkTheme() {
-        val order = listOf("light", "dark", "bbm_classic")
+        val order = listOf("light", "dark", "bbm_classic", "bbm_classic_dark")
         val idx = order.indexOf(_state.value.appTheme).let { if (it < 0) 0 else it }
         val next = order[(idx + 1) % order.size]
         setAppTheme(next, syncServer = true)
         val lbl = when (next) {
-            "bbm_classic" -> "Klasik BBM Old"
-            "dark" -> "Gelap"
-            else -> "Terang"
+            "bbm_classic" -> "Klasik BBM Old (Terang)"
+            "bbm_classic_dark" -> "Klasik BBM Old (Gelap)"
+            "dark" -> "Modern Gelap"
+            else -> "Modern Terang"
         }
         showSnack("Tema diubah ke $lbl")
     }
 
     fun bootstrapSession() {
         viewModelScope.launch {
+            val cached = api.loadCachedSession()
+            val hasCookies = api.cookieJar.hasSessionCookies()
+
+            if (cached != null && hasCookies) {
+                // Immediately restore logged-in session so closing/reopening APK never logs out!
+                onAuthenticated(cached, isRestoredFromCache = true)
+                val meRes = api.getMe()
+                if (meRes.ok && meRes.data != null) {
+                    val fresh = meRes.data
+                    api.saveCachedSession(fresh)
+                    val keepLocalTheme = if (api.hasLocalThemePreference()) api.getSavedTheme() else fresh.theme
+                    _state.update {
+                        it.copy(
+                            me = fresh.copy(theme = keepLocalTheme),
+                            appTheme = keepLocalTheme,
+                            darkTheme = keepLocalTheme == "dark" || keepLocalTheme == "bbm_classic_dark"
+                        )
+                    }
+                } else if (meRes.httpCode == 401) {
+                    // Retry once in case remember cookie was just refreshed
+                    delay(800L)
+                    val retry = api.getMe()
+                    if (retry.ok && retry.data != null) {
+                        api.saveCachedSession(retry.data)
+                        _state.update { it.copy(me = retry.data) }
+                    } else if (retry.httpCode == 401) {
+                        // Session genuinely revoked by server
+                        pollJob?.cancel()
+                        api.clearCachedSession()
+                        _state.update { it.copy(checkingSession = false, isLoggedIn = false) }
+                        loadCaptcha()
+                    }
+                }
+                // If network error (httpCode == 0 or 5xx), STAY LOGGED IN!
+                return@launch
+            }
+
             _state.update { it.copy(checkingSession = true) }
             val meRes = api.getMe()
             if (meRes.ok && meRes.data != null) {
-                onAuthenticated(meRes.data)
+                onAuthenticated(meRes.data, isRestoredFromCache = false)
             } else {
                 _state.update { it.copy(checkingSession = false, isLoggedIn = false) }
                 loadCaptcha()
@@ -280,19 +328,27 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun onAuthenticated(user: UserProfile) {
-        val resolvedTheme = when (user.theme) {
-            "light", "dark", "bbm_classic" -> user.theme
-            else -> api.getSavedTheme()
+    private fun onAuthenticated(user: UserProfile, isRestoredFromCache: Boolean = false) {
+        val validThemes = listOf("light", "dark", "bbm_classic", "bbm_classic_dark")
+        val resolvedTheme = if (api.hasLocalThemePreference()) {
+            api.getSavedTheme()
+        } else if (user.theme in validThemes) {
+            user.theme
+        } else {
+            api.getSavedTheme()
         }
         api.setSavedTheme(resolvedTheme)
+        val finalUser = user.copy(theme = resolvedTheme)
+        if (!isRestoredFromCache) {
+            api.saveCachedSession(finalUser)
+        }
         _state.update {
             it.copy(
                 checkingSession = false,
                 isLoggedIn = true,
-                me = user,
+                me = finalUser,
                 appTheme = resolvedTheme,
-                darkTheme = resolvedTheme == "dark",
+                darkTheme = resolvedTheme == "dark" || resolvedTheme == "bbm_classic_dark",
                 userSettings = it.userSettings.copy(
                     theme = resolvedTheme,
                     shareActivity = user.shareActivity,
@@ -302,9 +358,14 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
         }
         refreshUserSettings()
         if (BuildConfig.ONESIGNAL_APP_ID.isNotBlank() && user.id > 0L) {
-            try { OneSignal.login("bm_user_${user.id}") } catch (_: Throwable) {}
+            try {
+                OneSignal.login("bm_user_${user.id}")
+                viewModelScope.launch {
+                    try { OneSignal.Notifications.requestPermission(true) } catch (_: Throwable) {}
+                }
+            } catch (_: Throwable) {}
         }
-        syncNativeActivityBridge(user)
+        syncNativeActivityBridge(finalUser)
         refreshAllInitial()
         startPolling()
     }
@@ -744,13 +805,20 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
             val res = api.getSettings()
             if (res.ok && res.data != null) {
                 val s = res.data
-                val resolved = if (s.theme in listOf("light", "dark", "bbm_classic")) s.theme else _state.value.appTheme
+                val validThemes = listOf("light", "dark", "bbm_classic", "bbm_classic_dark")
+                val resolved = if (api.hasLocalThemePreference()) {
+                    api.getSavedTheme()
+                } else if (s.theme in validThemes) {
+                    s.theme
+                } else {
+                    _state.value.appTheme
+                }
                 api.setSavedTheme(resolved)
                 _state.update {
                     it.copy(
                         userSettings = s.copy(theme = resolved),
                         appTheme = resolved,
-                        darkTheme = resolved == "dark"
+                        darkTheme = resolved == "dark" || resolved == "bbm_classic_dark"
                     )
                 }
             }
@@ -758,24 +826,26 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun saveUserSettings(settings: UserSettingsData) {
+        val cleanTheme = if (settings.theme in listOf("light", "dark", "bbm_classic", "bbm_classic_dark")) settings.theme else "dark"
+        val toSave = settings.copy(theme = cleanTheme)
+        // Always apply locally immediately so UI switches even if server is slow
+        api.setSavedTheme(cleanTheme)
+        _state.update { cur ->
+            val updatedMe = cur.me.copy(theme = cleanTheme)
+            api.saveCachedSession(updatedMe)
+            cur.copy(
+                me = updatedMe,
+                userSettings = toSave,
+                appTheme = cleanTheme,
+                darkTheme = cleanTheme == "dark" || cleanTheme == "bbm_classic_dark"
+            )
+        }
         viewModelScope.launch {
-            val cleanTheme = if (settings.theme in listOf("light", "dark", "bbm_classic")) settings.theme else "dark"
-            val toSave = settings.copy(theme = cleanTheme)
             val res = api.updateSettings(toSave)
             if (res.ok) {
-                api.setSavedTheme(cleanTheme)
-                _state.update { cur ->
-                    val freshMe = res.data?.copy(canAccessAdmin = cur.me.canAccessAdmin, isOwner = cur.me.isOwner) ?: cur.me.copy(theme = cleanTheme)
-                    cur.copy(
-                        me = freshMe,
-                        userSettings = toSave,
-                        appTheme = cleanTheme,
-                        darkTheme = cleanTheme == "dark"
-                    )
-                }
                 showSnack("Pengaturan berhasil disimpan!")
             } else {
-                showSnack(res.error.ifBlank { "Gagal menyimpan pengaturan" })
+                showSnack("Tema diterapkan lokal (" + res.error.ifBlank { "sinkronisasi server tertunda" } + ")")
             }
         }
     }
@@ -1079,6 +1149,145 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
 
 
 
+
+    // ==================== ADMIN PANEL ====================
+
+    fun openAdminScreen() {
+        _state.update {
+            it.copy(
+                showAdminScreen = true,
+                showProfileScreen = false,
+                showActivityScreen = false,
+                showShopScreen = false,
+                showNotificationsScreen = false
+            )
+        }
+        refreshAdminAll()
+    }
+
+    fun closeAdminScreen() {
+        _state.update { it.copy(showAdminScreen = false) }
+    }
+
+    fun refreshAdminAll(userQuery: String = "") {
+        viewModelScope.launch {
+            _state.update { it.copy(adminLoading = true) }
+            val dashRes = api.getAdminDashboard()
+            val usersRes = api.getAdminUsers(userQuery)
+            val purchRes = api.getAdminPurchases()
+            val setRes = api.getAdminSettings()
+            _state.update { cur ->
+                cur.copy(
+                    adminLoading = false,
+                    adminMetrics = dashRes.data ?: cur.adminMetrics,
+                    adminUsers = usersRes.data ?: cur.adminUsers,
+                    adminPurchases = purchRes.data ?: cur.adminPurchases,
+                    adminSettings = setRes.data ?: cur.adminSettings
+                )
+            }
+            if (!dashRes.ok && dashRes.error.isNotBlank()) {
+                showSnack(dashRes.error)
+            }
+        }
+    }
+
+    fun searchAdminUsers(query: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(adminLoading = true) }
+            val res = api.getAdminUsers(query)
+            _state.update { cur ->
+                cur.copy(adminLoading = false, adminUsers = res.data ?: cur.adminUsers)
+            }
+        }
+    }
+
+    fun adminToggleVerified(user: AdminUserRow) {
+        viewModelScope.launch {
+            val next = !user.isVerifiedBadge
+            val res = api.adminUserAction(
+                user.id,
+                "verify_badge",
+                mapOf("verified" to next, "badge_label" to if (next) user.badgeLabel.ifBlank { "Verified" } else "")
+            )
+            showSnack(if (res.ok) (if (next) "Centang biru diberikan ke ${user.displayName}" else "Centang biru dicabut") else res.error)
+            if (res.ok) searchAdminUsers("")
+        }
+    }
+
+    fun adminTogglePremium(user: AdminUserRow, days: Int = 30) {
+        viewModelScope.launch {
+            val next = !user.isPremium
+            val res = api.adminUserAction(
+                user.id,
+                "set_premium",
+                mapOf("is_premium" to next, "days" to days)
+            )
+            showSnack(if (res.ok) (res.data ?: "Status Premium diperbarui!") else res.error)
+            if (res.ok) searchAdminUsers("")
+        }
+    }
+
+    fun adminSetUserStatus(user: AdminUserRow, action: String) {
+        viewModelScope.launch {
+            val res = api.adminUserAction(user.id, action)
+            showSnack(if (res.ok) "Status ${user.displayName} diperbarui ($action)." else res.error)
+            if (res.ok) searchAdminUsers("")
+        }
+    }
+
+    fun adminHandlePurchase(purchaseId: Long, status: String, reason: String = "") {
+        viewModelScope.launch {
+            val res = api.adminPurchaseAction(purchaseId, status, reason)
+            showSnack(if (res.ok) (if (status == "paid") "✅ Pembayaran dikonfirmasi lunas!" else "Status pesanan diubah ke $status") else res.error)
+            if (res.ok) refreshAdminAll()
+        }
+    }
+
+    fun saveAdminSettings(settings: AdminSystemSettings, googleSecret: String = "") {
+        viewModelScope.launch {
+            _state.update { it.copy(adminLoading = true) }
+            val res = api.saveAdminSettings(settings, googleSecret)
+            _state.update { it.copy(adminLoading = false) }
+            if (res.ok) {
+                if (settings.googleClientId.isNotBlank()) {
+                    api.setGoogleWebClientId(settings.googleClientId)
+                    _state.update { it.copy(googleWebClientId = settings.googleClientId) }
+                }
+                showSnack("✅ Pengaturan Admin berhasil disimpan!")
+                refreshAdminAll()
+            } else {
+                showSnack(res.error.ifBlank { "Gagal menyimpan pengaturan admin" })
+            }
+        }
+    }
+
+    fun openConversationById(conversationId: Long) {
+        if (conversationId <= 0L) return
+        viewModelScope.launch {
+            var conv = _state.value.conversations.firstOrNull { it.id == conversationId }
+            if (conv == null) {
+                val res = api.getConversations()
+                if (res.ok && res.data != null) {
+                    _state.update { it.copy(conversations = res.data) }
+                    conv = res.data.firstOrNull { it.id == conversationId }
+                }
+            }
+            if (conv != null) {
+                _state.update {
+                    it.copy(
+                        showAdminScreen = false,
+                        showProfileScreen = false,
+                        showActivityScreen = false,
+                        showShopScreen = false,
+                        showNotificationsScreen = false,
+                        currentTab = MainTab.CHATS
+                    )
+                }
+                openConversation(conv)
+            }
+        }
+    }
+
     // ==================== REALTIME POLLING ====================
 
     private fun startPolling() {
@@ -1093,17 +1302,52 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
                 if (!res.ok || res.data == null) continue
                 val pr = res.data
 
-                if (pr.latestNotifId > lastNotifId) lastNotifId = pr.latestNotifId
+                if (pr.latestNotifId > lastNotifId) {
+                    val prevNotifId = lastNotifId
+                    lastNotifId = pr.latestNotifId
+                    app.getSharedPreferences(BlueMerryApp.PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit().putLong("last_seen_notif_id", lastNotifId).apply()
+                    if (prevNotifId > 0L) {
+                        for (n in pr.notifications) {
+                            if (n.id > prevNotifId && !n.isRead && n.type != "message" && n.type != "ping") {
+                                ChatNotificationHelper.showGeneralNotification(app, n.id, n.title, n.body)
+                            }
+                        }
+                    }
+                }
 
-                // Handle incoming messages
+                // Handle incoming messages & post real Android Status Bar Notifications!
                 var needRefreshConvList = false
+                val notifPrefs = app.getSharedPreferences(BlueMerryApp.PREFS_NAME, Context.MODE_PRIVATE)
                 if (pr.messages.isNotEmpty()) {
                     needRefreshConvList = true
                     for (m in pr.messages) {
-                        if (m.id > lastMsgId) lastMsgId = m.id
-                        if (m.senderId != st.me.id && m.msgType == "ping") {
-                            PingAlertHelper.triggerPing(app)
-                            showSnack("⚡ PING! dari ${m.senderName}")
+                        if (m.id > lastMsgId) {
+                            lastMsgId = m.id
+                            notifPrefs.edit().putLong("last_seen_msg_id", lastMsgId).apply()
+                        }
+                        if (m.senderId != st.me.id) {
+                            val isPing = m.msgType == "ping"
+                            val shouldPostStatusBar = !AppForegroundTracker.isForeground || activeCid != m.conversationId
+                            if (isPing) {
+                                PingAlertHelper.triggerPing(app)
+                                showSnack("⚡ PING! dari ${m.senderName}")
+                            }
+                            if (shouldPostStatusBar || isPing) {
+                                val preview = when {
+                                    isPing -> "⚡ PING!"
+                                    m.msgType == "sticker" -> "🎨 Mengirim stiker"
+                                    m.attachment != null -> "📎 ${m.attachment.originalName}"
+                                    else -> m.body
+                                }
+                                ChatNotificationHelper.showChatMessageNotification(
+                                    context = app,
+                                    conversationId = m.conversationId,
+                                    senderName = m.senderName,
+                                    body = preview,
+                                    isPing = isPing
+                                )
+                            }
                         }
                     }
                     if (activeCid > 0L) {

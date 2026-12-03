@@ -41,10 +41,13 @@ import id.my.bluemerry.nativeapp.ui.screens.*
 import id.my.bluemerry.nativeapp.ui.theme.BbmHeaderDark
 import id.my.bluemerry.nativeapp.ui.theme.BlueMerryTheme
 import id.my.bluemerry.nativeapp.ui.theme.LocalIsBbmClassic
+import id.my.bluemerry.nativeapp.util.AppForegroundTracker
+import id.my.bluemerry.nativeapp.util.ChatNotificationHelper
 
 class MainActivity : ComponentActivity() {
 
     private var pendingDeepLinkPin by mutableStateOf<String?>(null)
+    private var pendingNotifConvId by mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,6 +79,14 @@ class MainActivity : ComponentActivity() {
                 if (state.isLoggedIn && !deepLink.isNullOrBlank()) {
                     vm.handleScannedQr(deepLink)
                     pendingDeepLinkPin = null
+                }
+            }
+
+            LaunchedEffect(state.isLoggedIn, pendingNotifConvId) {
+                val cid = pendingNotifConvId
+                if (state.isLoggedIn && cid != null && cid > 0L) {
+                    vm.openConversationById(cid)
+                    pendingNotifConvId = null
                 }
             }
 
@@ -118,6 +129,14 @@ class MainActivity : ComponentActivity() {
                             Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { pad ->
                                 Box(modifier = Modifier.padding(pad)) {
                                     ActivityScreen(state = state, vm = vm)
+                                }
+                            }
+                        }
+                        state.showAdminScreen -> {
+                            BackHandler { vm.closeAdminScreen() }
+                            Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { pad ->
+                                Box(modifier = Modifier.padding(pad)) {
+                                    AdminPanelScreen(state = state, vm = vm)
                                 }
                             }
                         }
@@ -268,14 +287,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        AppForegroundTracker.isForeground = true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        AppForegroundTracker.isForeground = false
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         captureDeepLink(intent)
     }
 
     private fun captureDeepLink(intent: Intent?) {
-        val data = intent?.dataString ?: return
-        if (data.startsWith("bluemerry://", ignoreCase = true)) {
+        if (intent == null) return
+        val cid = intent.getLongExtra(ChatNotificationHelper.EXTRA_CONVERSATION_ID, 0L)
+        if (cid > 0L) {
+            pendingNotifConvId = cid
+        }
+        val data = intent.dataString
+        if (!data.isNullOrBlank() && data.startsWith("bluemerry://", ignoreCase = true)) {
             pendingDeepLinkPin = data
         }
     }

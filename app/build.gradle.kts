@@ -8,8 +8,8 @@ val bluemerryUrl = (providers.gradleProperty("BLUEMERRY_URL").orNull ?: "https:/
 val updateCheckUrl = (providers.gradleProperty("UPDATE_CHECK_URL").orNull ?: "").trim()
 val oneSignalAppId = (providers.gradleProperty("ONESIGNAL_APP_ID").orNull ?: "").trim()
 val googleWebClientId = (providers.gradleProperty("GOOGLE_WEB_CLIENT_ID").orNull ?: "").trim()
-val appVerName = (providers.gradleProperty("APP_VERSION_NAME").orNull ?: "2.9.2").trim().removePrefix("v")
-val appVerCode = (providers.gradleProperty("APP_VERSION_CODE").orNull ?: "20902").trim().toIntOrNull() ?: 20902
+val appVerName = (providers.gradleProperty("APP_VERSION_NAME").orNull ?: "2.9.3").trim().removePrefix("v")
+val appVerCode = (providers.gradleProperty("APP_VERSION_CODE").orNull ?: "20903").trim().toIntOrNull() ?: 20903
 
 val releaseStoreFile = (providers.gradleProperty("RELEASE_STORE_FILE").orNull ?: System.getenv("RELEASE_STORE_FILE") ?: "").trim()
 val releaseStorePassword = (providers.gradleProperty("RELEASE_STORE_PASSWORD").orNull ?: System.getenv("RELEASE_STORE_PASSWORD") ?: "").trim()
@@ -110,6 +110,7 @@ dependencies {
     implementation("io.coil-kt:coil-svg:2.7.0")
     implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("com.onesignal:OneSignal:5.1.25")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // Native ISO/IEC 18004 QR Code Generator + Camera Scanner
     implementation("com.google.zxing:core:3.5.3")
