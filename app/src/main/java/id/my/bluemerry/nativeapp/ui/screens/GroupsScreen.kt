@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.my.bluemerry.nativeapp.ui.AppUiState
 import id.my.bluemerry.nativeapp.ui.BlueMerryViewModel
+import id.my.bluemerry.nativeapp.ui.components.ChatListSkeleton
 import id.my.bluemerry.nativeapp.ui.theme.BbmHeaderDark
 import id.my.bluemerry.nativeapp.ui.theme.LocalIsBbmClassic
 
@@ -80,6 +81,14 @@ fun GroupsScreen(state: AppUiState, vm: BlueMerryViewModel) {
 
             item {
                 Text("Grup Saya (${state.myGroups.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+
+            if (state.groupsLoading && state.myGroups.isEmpty() && state.discoverGroups.isEmpty()) {
+                item {
+                    Box(modifier = Modifier.height(300.dp)) {
+                        ChatListSkeleton(count = 4)
+                    }
+                }
             }
 
             items(state.myGroups, key = { "my_${it.id}" }) { g ->

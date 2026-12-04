@@ -67,6 +67,14 @@ class BlueMerryApiClient(private val context: Context) {
         prefs.edit().putString("update_check_url", clean).apply()
     }
 
+    fun isAutoUpdateEnabled(): Boolean {
+        return prefs.getBoolean("auto_update_enabled", true)
+    }
+
+    fun setAutoUpdateEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_update_enabled", enabled).apply()
+    }
+
     fun getGoogleWebClientId(): String {
         val saved = prefs.getString("google_web_client_id", null)?.trim()
         if (!saved.isNullOrBlank()) return saved
@@ -380,6 +388,11 @@ class BlueMerryApiClient(private val context: Context) {
                 if (roles.optJSONObject(i)?.optString("slug") == "owner") isOwner = true
             }
         }
+        val androidAppObj = j.optJSONObject("android_app")
+        val webUpdUrl = androidAppObj?.optString("update_check_url")?.trim().orEmpty()
+        if (webUpdUrl.startsWith("https://") && prefs.getString("update_check_url", null).isNullOrBlank()) {
+            prefs.edit().putString("update_check_url", webUpdUrl).apply()
+        }
         val user = parseUser(j.optJSONObject("user"), j.optBoolean("can_access_admin", false), isOwner)
         return ApiResult(true, user)
     }
@@ -547,6 +560,90 @@ class BlueMerryApiClient(private val context: Context) {
                 ApiResult(false, error = "Upload gagal: ${e.message}")
             }
         }
+
+    suspend fun uploadAndSendVoiceNote(
+        convId: Long,
+        audioFile: File,
+        durationSec: Int,
+        scope: String = "private_chat",
+        retryCsrf: Boolean = true
+    ): ApiResult<ChatMessage?> = withContext(Dispatchers.IO) {
+        if (csrfToken.isBlank()) refreshCsrfToken(preferAppPage = true)
+        try {
+            if (!audioFile.exists() || audioFile.length() <= 0L) {
+                return@withContext ApiResult(false, error = "Rekaman suara kosong.")
+            }
+            val bytes = audioFile.readBytes()
+            val fileName = "vn_${System.currentTimeMillis()}.m4a"
+            val multipart = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("scope", scope)
+                .addFormDataPart("file", fileName, bytes.toRequestBody("audio/mp4".toMediaTypeOrNull()))
+                .build()
+
+            val req = Request.Builder()
+                .url(getBaseUrl() + "/api/files/upload")
+                .header("X-CSRF-Token", csrfToken)
+                .header("Accept", "application/json")
+                .header("User-Agent", "BlueMerryAndroidNative/${BuildConfig.VERSION_NAME}")
+                .post(multipart)
+                .build()
+
+            val (code, upJson) = okHttp.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val j = try { JSONObject(raw) } catch (_: Throwable) { JSONObject() }
+                Pair(resp.code, j)
+            }
+            if (code == 419 && retryCsrf) {
+                refreshCsrfToken(preferAppPage = true)
+                return@withContext uploadAndSendVoiceNote(convId, audioFile, durationSec, scope, retryCsrf = false)
+            }
+            if (!upJson.optBoolean("ok")) {
+                return@withContext ApiResult(false, error = upJson.optString("error", "Gagal mengunggah voice note (HTTP $code)"))
+            }
+            val uploadId = upJson.optLong("upload_id")
+            val sendPayload = JSONObject().apply {
+                put("msg_type", "voice")
+                put("body", "Pesan Suara")
+                put("upload_id", uploadId)
+                put("duration_sec", durationSec.coerceAtLeast(1))
+            }
+            val (_, sj) = requestJson("POST", "/api/chats/$convId/messages", sendPayload)
+            if (sj.optBoolean("ok")) {
+                ApiResult(true, sj.optJSONObject("message")?.let { parseMessage(it) })
+            } else {
+                ApiResult(false, error = sj.optString("error", "Gagal mengirim voice note"))
+            }
+        } catch (e: Throwable) {
+            ApiResult(false, error = "Gagal mengirim voice note: ${e.message}")
+        }
+    }
+
+    suspend fun downloadVoiceNoteToCache(downloadUrl: String, uploadId: Long): File? = withContext(Dispatchers.IO) {
+        try {
+            val fullUrl = resolveUrl(downloadUrl) ?: return@withContext null
+            val cacheDir = File(context.cacheDir, "vn_cache")
+            if (!cacheDir.exists()) cacheDir.mkdirs()
+            val target = File(cacheDir, "vn_${uploadId}.m4a")
+            if (target.exists() && target.length() > 128L) {
+                return@withContext target
+            }
+            val req = Request.Builder()
+                .url(fullUrl)
+                .get()
+                .header("User-Agent", "BlueMerryAndroidNative/${BuildConfig.VERSION_NAME}")
+                .build()
+            okHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val bytes = resp.body?.bytes() ?: return@withContext null
+                if (bytes.isEmpty()) return@withContext null
+                FileOutputStream(target).use { it.write(bytes) }
+                target
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     suspend fun markConversationRead(convId: Long): ApiResult<Int?> {
         val (_, j) = requestJson("POST", "/api/chats/$convId/read", JSONObject())
@@ -1143,10 +1240,10 @@ class BlueMerryApiClient(private val context: Context) {
                 theme = s.optString("theme", "dark").ifBlank { "dark" },
                 pingSound = s.optString("ping_sound", "classic_spark").ifBlank { "classic_spark" },
                 privacyLastSeen = s.optString("privacy_last_seen", "contacts").ifBlank { "contacts" },
-                dndEnabled = s.optInt("dnd_enabled", 0) == 1 || s.optBoolean("dnd_enabled"),
-                privacyReadReceipts = if (s.has("privacy_read_receipts")) (s.optInt("privacy_read_receipts", 1) == 1 || s.optBoolean("privacy_read_receipts")) else true,
-                shareActivity = if (s.has("share_activity")) (s.optInt("share_activity", 1) == 1 || s.optBoolean("share_activity")) else true,
-                autoPostActivity = if (s.has("auto_post_activity")) (s.optInt("auto_post_activity", 1) == 1 || s.optBoolean("auto_post_activity")) else true
+                dndEnabled = parseJsonBool(s, "dnd_enabled", false),
+                privacyReadReceipts = parseJsonBool(s, "privacy_read_receipts", true),
+                shareActivity = parseJsonBool(s, "share_activity", true),
+                autoPostActivity = parseJsonBool(s, "auto_post_activity", true)
             )
         )
     }
@@ -1437,6 +1534,16 @@ class BlueMerryApiClient(private val context: Context) {
 
     // ==================== JSON PARSERS ====================
 
+    private fun parseJsonBool(obj: JSONObject, key: String, default: Boolean): Boolean {
+        if (!obj.has(key) || obj.isNull(key)) return default
+        return when (val v = obj.opt(key)) {
+            is Boolean -> v
+            is Number -> v.toInt() != 0
+            is String -> v.equals("true", ignoreCase = true) || v == "1"
+            else -> default
+        }
+    }
+
     private fun parseActivity(obj: JSONObject?): ActivityInfo? {
         if (obj == null) return null
         val type = obj.optString("type")
@@ -1468,12 +1575,12 @@ class BlueMerryApiClient(private val context: Context) {
                     resolveUrl("/api/files/avatar/${u.optLong("id")}")
                 } else null,
             avatarIsAnimated = u.optBoolean("avatar_is_animated", false),
-            isVerifiedBadge = u.optInt("is_verified_badge", 0) == 1 || u.optBoolean("is_verified_badge"),
+            isVerifiedBadge = parseJsonBool(u, "is_verified_badge", false),
             badgeLabel = u.optString("badge_label").takeIf { it != "null" }.orEmpty(),
-            isPremium = u.optBoolean("is_premium_active") || u.optBoolean("is_premium") || u.optInt("is_premium", 0) == 1,
+            isPremium = parseJsonBool(u, "is_premium_active", false) || parseJsonBool(u, "is_premium", false),
             premiumUntil = u.optString("premium_until").takeIf { it.isNotBlank() && it != "null" },
-            shareActivity = if (u.has("share_activity")) (u.optBoolean("share_activity") || u.optInt("share_activity", 1) == 1) else true,
-            autoPostActivity = if (u.has("auto_post_activity")) (u.optBoolean("auto_post_activity") || u.optInt("auto_post_activity", 1) == 1) else true,
+            shareActivity = parseJsonBool(u, "share_activity", true),
+            autoPostActivity = parseJsonBool(u, "auto_post_activity", true),
             activity = parseActivity(u.optJSONObject("activity")),
             theme = u.optString("theme", "dark"),
             authProvider = u.optString("auth_provider", "local").takeIf { it.isNotBlank() && it != "null" } ?: "local",
@@ -1506,7 +1613,8 @@ class BlueMerryApiClient(private val context: Context) {
                 originalName = a.optString("original_name"),
                 mimeType = a.optString("mime_type"),
                 sizeBytes = a.optLong("size_bytes"),
-                downloadUrl = resolveUrl(a.optString("download_url")).orEmpty()
+                downloadUrl = resolveUrl(a.optString("download_url")).orEmpty(),
+                durationSec = a.optInt("duration_sec", 0)
             )
         }
         val reacts = mutableListOf<MessageReaction>()

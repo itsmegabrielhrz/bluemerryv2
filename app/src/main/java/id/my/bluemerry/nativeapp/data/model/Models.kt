@@ -104,7 +104,8 @@ data class AttachmentInfo(
     val originalName: String,
     val mimeType: String,
     val sizeBytes: Long,
-    val downloadUrl: String
+    val downloadUrl: String,
+    val durationSec: Int = 0
 )
 
 data class MessageReaction(

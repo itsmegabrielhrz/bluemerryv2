@@ -41,6 +41,8 @@ import id.my.bluemerry.nativeapp.data.model.QrisConfig
 import id.my.bluemerry.nativeapp.data.model.ShopPurchase
 import id.my.bluemerry.nativeapp.ui.AppUiState
 import id.my.bluemerry.nativeapp.ui.BlueMerryViewModel
+import id.my.bluemerry.nativeapp.ui.components.FeedCardsSkeleton
+import id.my.bluemerry.nativeapp.ui.components.InteractiveZoomableImage
 import id.my.bluemerry.nativeapp.ui.theme.BbmHeaderDark
 import id.my.bluemerry.nativeapp.ui.theme.BmBlue
 import id.my.bluemerry.nativeapp.ui.theme.BmGold
@@ -98,9 +100,7 @@ fun ShopScreen(state: AppUiState, vm: BlueMerryViewModel) {
         )
 
         if (state.shopLoading && state.shopItems.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
+            FeedCardsSkeleton(count = 4)
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -437,7 +437,7 @@ private fun QrisPaymentDialog(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(12.dp)
                     ) {
-                        AsyncImage(
+                        InteractiveZoomableImage(
                             model = qris.imageUrl,
                             contentDescription = "QRIS ${qris.merchantName}",
                             modifier = Modifier

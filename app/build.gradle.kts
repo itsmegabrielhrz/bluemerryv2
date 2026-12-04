@@ -1,4 +1,5 @@
 import java.io.File
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -9,8 +10,8 @@ val bluemerryUrl = (providers.gradleProperty("BLUEMERRY_URL").orNull ?: "https:/
 val updateCheckUrl = (providers.gradleProperty("UPDATE_CHECK_URL").orNull ?: "").trim()
 val oneSignalAppId = (providers.gradleProperty("ONESIGNAL_APP_ID").orNull ?: "").trim()
 val googleWebClientId = (providers.gradleProperty("GOOGLE_WEB_CLIENT_ID").orNull ?: "").trim()
-val appVerName = (providers.gradleProperty("APP_VERSION_NAME").orNull ?: "2.9.4").trim().removePrefix("v")
-val appVerCode = (providers.gradleProperty("APP_VERSION_CODE").orNull ?: "20904").trim().toIntOrNull() ?: 20904
+val appVerName = (providers.gradleProperty("APP_VERSION_NAME").orNull ?: "2.9.5").trim().removePrefix("v")
+val appVerCode = (providers.gradleProperty("APP_VERSION_CODE").orNull ?: "20905").trim().toIntOrNull() ?: 20905
 
 val releaseStoreFileRaw = (providers.gradleProperty("RELEASE_STORE_FILE").orNull ?: System.getenv("RELEASE_STORE_FILE") ?: "").trim()
 val releaseStorePassword = (providers.gradleProperty("RELEASE_STORE_PASSWORD").orNull ?: System.getenv("RELEASE_STORE_PASSWORD") ?: "").trim()

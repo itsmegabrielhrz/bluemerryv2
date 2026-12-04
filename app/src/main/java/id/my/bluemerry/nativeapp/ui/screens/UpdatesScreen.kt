@@ -28,6 +28,8 @@ import id.my.bluemerry.nativeapp.ui.BlueMerryViewModel
 import id.my.bluemerry.nativeapp.ui.theme.BbmHeaderDark
 import id.my.bluemerry.nativeapp.ui.theme.LocalIsBbmClassic
 import id.my.bluemerry.nativeapp.ui.components.AvatarCircle
+import id.my.bluemerry.nativeapp.ui.components.FeedCardsSkeleton
+import id.my.bluemerry.nativeapp.ui.components.InteractiveZoomableImage
 import id.my.bluemerry.nativeapp.ui.components.UserBadgesRow
 import id.my.bluemerry.nativeapp.ui.theme.BmBlue
 import id.my.bluemerry.nativeapp.ui.theme.BmPing
@@ -54,6 +56,9 @@ fun UpdatesScreen(state: AppUiState, vm: BlueMerryViewModel) {
             }
         )
 
+        if (state.updatesLoading && state.updates.isEmpty()) {
+            FeedCardsSkeleton(count = 4)
+        } else {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(12.dp),
@@ -174,12 +179,12 @@ fun UpdatesScreen(state: AppUiState, vm: BlueMerryViewModel) {
                         post.media.forEach { m ->
                             if (m.mediaType == "image" && m.url.isNotBlank()) {
                                 Spacer(Modifier.height(8.dp))
-                                AsyncImage(
+                                InteractiveZoomableImage(
                                     model = m.url,
-                                    contentDescription = null,
+                                    contentDescription = post.caption,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = 260.dp)
+                                        .heightIn(min = 160.dp, max = 260.dp)
                                         .clip(RoundedCornerShape(12.dp)),
                                     contentScale = ContentScale.Crop
                                 )
@@ -213,6 +218,7 @@ fun UpdatesScreen(state: AppUiState, vm: BlueMerryViewModel) {
                     }
                 }
             }
+        }
         }
     }
 

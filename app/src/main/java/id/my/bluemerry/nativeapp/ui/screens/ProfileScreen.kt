@@ -4,6 +4,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,8 +22,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -38,8 +43,11 @@ import id.my.bluemerry.nativeapp.data.model.UserSettingsData
 import id.my.bluemerry.nativeapp.ui.AppUiState
 import id.my.bluemerry.nativeapp.ui.BlueMerryViewModel
 import id.my.bluemerry.nativeapp.ui.components.AvatarCircle
+import id.my.bluemerry.nativeapp.ui.components.IphoneBlurImageLightbox
 import id.my.bluemerry.nativeapp.ui.components.UserBadgesRow
 import id.my.bluemerry.nativeapp.ui.theme.BbmHeaderDark
+import id.my.bluemerry.nativeapp.ui.theme.BmBlue
+import id.my.bluemerry.nativeapp.ui.theme.BmCyan
 import id.my.bluemerry.nativeapp.ui.theme.BmGold
 import id.my.bluemerry.nativeapp.ui.theme.BmPing
 import id.my.bluemerry.nativeapp.ui.theme.LocalIsBbmClassic
@@ -81,6 +89,9 @@ fun ProfileScreen(state: AppUiState, vm: BlueMerryViewModel) {
     }
 
     var showRotatePinDialog by remember { mutableStateOf(false) }
+    var showAvatarLightbox by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val collapseFraction = (scrollState.value / 260f).coerceIn(0f, 1f)
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -94,7 +105,26 @@ fun ProfileScreen(state: AppUiState, vm: BlueMerryViewModel) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
                 }
             },
-            title = { Text("Profil Saya", fontWeight = FontWeight.Bold) }
+            title = {
+                if (collapseFraction > 0.55f) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AvatarCircle(
+                            name = me.displayName,
+                            avatarUrl = me.avatarUrl,
+                            presenceStatus = me.presenceStatus,
+                            size = 30.dp,
+                            isAnimated = me.avatarIsAnimated
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(me.displayName.ifBlank { "Profil Saya" }, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                            Text("PIN: ${me.pin}", fontSize = 11.sp, color = if (isBbm) Color(0xFFD6DCE5) else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                } else {
+                    Text("Profil Saya", fontWeight = FontWeight.Bold)
+                }
+            }
         )
 
         TabRow(
@@ -123,61 +153,94 @@ fun ProfileScreen(state: AppUiState, vm: BlueMerryViewModel) {
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when (state.profileTabIndex) {
                 0 -> {
-                    // TAB 1: PROFIL & AVATAR
+                    // TAB 1: PROFIL & AVATAR (with Collapsible Parallax Hero Header + Pinch-to-Zoom Avatar)
                     var displayName by remember(me.displayName) { mutableStateOf(me.displayName) }
                     var pmText by remember(me.personalMessage) { mutableStateOf(me.personalMessage) }
                     var presence by remember(me.presenceStatus) { mutableStateOf(me.presenceStatus) }
 
                     Card(
                         shape = cardShape,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                translationY = scrollState.value * 0.25f
+                                val sc = 1f - (collapseFraction * 0.08f)
+                                scaleX = sc
+                                scaleY = sc
+                                alpha = (1f - collapseFraction * 0.55f).coerceIn(0.45f, 1f)
+                            }
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            AvatarCircle(
-                                name = me.displayName,
-                                avatarUrl = me.avatarUrl,
-                                presenceStatus = me.presenceStatus,
-                                size = 84.dp,
-                                isAnimated = me.avatarIsAnimated
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            UserBadgesRow(
-                                name = me.displayName,
-                                isVerified = me.isVerifiedBadge,
-                                badgeLabel = me.badgeLabel,
-                                isPremium = isPrem,
-                                showBadgeLabel = true,
-                                fontSizeSp = 18f
-                            )
-                            Text(
-                                "PIN: ${me.pin}",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            OutlinedButton(
-                                onClick = { avatarPicker.launch("image/*") },
-                                enabled = !state.avatarUploading,
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    if (state.avatarUploading) "Mengunggah foto..."
-                                    else "Ganti Foto / GIF Bergerak",
-                                    fontSize = 12.sp
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            BmBlue.copy(alpha = 0.22f),
+                                            BmCyan.copy(alpha = 0.08f),
+                                            MaterialTheme.colorScheme.surface
+                                        )
+                                    )
                                 )
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .then(
+                                            if (!me.avatarUrl.isNullOrBlank()) {
+                                                Modifier.clickable { showAvatarLightbox = true }
+                                            } else Modifier
+                                        )
+                                ) {
+                                    AvatarCircle(
+                                        name = me.displayName,
+                                        avatarUrl = me.avatarUrl,
+                                        presenceStatus = me.presenceStatus,
+                                        size = (88f - collapseFraction * 18f).dp,
+                                        isAnimated = me.avatarIsAnimated
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                UserBadgesRow(
+                                    name = me.displayName,
+                                    isVerified = me.isVerifiedBadge,
+                                    badgeLabel = me.badgeLabel,
+                                    isPremium = isPrem,
+                                    showBadgeLabel = true,
+                                    fontSizeSp = 18f
+                                )
+                                Text(
+                                    "PIN: ${me.pin}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                OutlinedButton(
+                                    onClick = { avatarPicker.launch("image/*") },
+                                    enabled = !state.avatarUploading,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        if (state.avatarUploading) "Mengunggah foto..."
+                                        else "Ganti Foto / GIF Bergerak",
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
                         }
                     }
@@ -633,6 +696,14 @@ fun ProfileScreen(state: AppUiState, vm: BlueMerryViewModel) {
             dismissButton = {
                 TextButton(onClick = { showRotatePinDialog = false }) { Text("Batal") }
             }
+        )
+    }
+
+    if (showAvatarLightbox && !me.avatarUrl.isNullOrBlank()) {
+        IphoneBlurImageLightbox(
+            imageModel = me.avatarUrl,
+            contentDescription = me.displayName,
+            onDismiss = { showAvatarLightbox = false }
         )
     }
 }

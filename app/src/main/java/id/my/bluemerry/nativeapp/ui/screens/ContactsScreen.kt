@@ -25,6 +25,7 @@ import id.my.bluemerry.nativeapp.ui.AppUiState
 import id.my.bluemerry.nativeapp.ui.BlueMerryViewModel
 import id.my.bluemerry.nativeapp.ui.components.ActivityStatusLine
 import id.my.bluemerry.nativeapp.ui.components.AvatarCircle
+import id.my.bluemerry.nativeapp.ui.components.ChatListSkeleton
 import id.my.bluemerry.nativeapp.ui.components.UserBadgesRow
 import id.my.bluemerry.nativeapp.ui.theme.BbmHeaderDark
 import id.my.bluemerry.nativeapp.ui.theme.BmPing
@@ -208,6 +209,14 @@ fun ContactsScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            if (state.contactsLoading && state.contacts.isEmpty()) {
+                item {
+                    Box(modifier = Modifier.height(340.dp)) {
+                        ChatListSkeleton(count = 4)
                     }
                 }
             }

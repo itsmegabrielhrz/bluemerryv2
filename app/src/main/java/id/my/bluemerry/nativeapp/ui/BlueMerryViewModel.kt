@@ -3,6 +3,7 @@ package id.my.bluemerry.nativeapp.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import java.io.File
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.onesignal.OneSignal
@@ -55,8 +56,15 @@ data class AppUiState(
     val qrisConfig: QrisConfig = QrisConfig(),
     val activeQrisPurchase: ShopPurchase? = null,
     val updateCheckUrl: String = "",
+    val autoUpdateEnabled: Boolean = true,
     val availableUpdate: AppUpdateInfo? = null,
     val checkingUpdate: Boolean = false,
+    val conversationsLoading: Boolean = false,
+    val messagesLoading: Boolean = false,
+    val contactsLoading: Boolean = false,
+    val groupsLoading: Boolean = false,
+    val updatesLoading: Boolean = false,
+    val voiceSending: Boolean = false,
     val activeConversation: ConversationItem? = null,
     val conversations: List<ConversationItem> = emptyList(),
     val messages: List<ChatMessage> = emptyList(),
@@ -95,12 +103,14 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
             darkTheme = api.getSavedTheme() == "dark",
             serverUrl = api.getBaseUrl(),
             googleWebClientId = api.getGoogleWebClientId(),
-            updateCheckUrl = api.getUpdateCheckUrl()
+            updateCheckUrl = api.getUpdateCheckUrl(),
+            autoUpdateEnabled = api.isAutoUpdateEnabled()
         )
     )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
     private var pollJob: Job? = null
+    private var lastUpdateCheckMs: Long = 0L
     private var lastMsgId: Long = NotifStateStore.getLastSeenMsgId(app)
     private var lastNotifId: Long = NotifStateStore.getLastSeenNotifId(app)
 
@@ -134,12 +144,28 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setAutoUpdateEnabled(enabled: Boolean) {
+        api.setAutoUpdateEnabled(enabled)
+        _state.update { it.copy(autoUpdateEnabled = enabled) }
+        showSnack(if (enabled) "Auto-cek update dari web aktif." else "Auto-cek update dinonaktifkan.")
+    }
+
+    fun checkForAppUpdateIfDue() {
+        if (!api.isAutoUpdateEnabled()) return
+        val now = System.currentTimeMillis()
+        if (now - lastUpdateCheckMs >= 10 * 60 * 1000L) {
+            checkForAppUpdate(silent = true)
+        }
+    }
+
     fun checkForAppUpdate(silent: Boolean = false) {
         val url = api.getUpdateCheckUrl()
+        _state.update { it.copy(updateCheckUrl = url) }
         if (url.isBlank()) {
             if (!silent) showSnack("Isi URL API Update (https://web-anda.com/api/bluemerry.php) terlebih dahulu.")
             return
         }
+        lastUpdateCheckMs = System.currentTimeMillis()
         viewModelScope.launch {
             _state.update { it.copy(checkingUpdate = true) }
             val res = api.checkAppUpdate(url)
@@ -414,7 +440,9 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
     private fun refreshAllInitialAndStartPolling() {
         viewModelScope.launch {
             // Establish accurate message & notification watermarks BEFORE starting realtime polling
+            _state.update { it.copy(conversationsLoading = it.conversations.isEmpty()) }
             val cRes = api.getConversations()
+            _state.update { it.copy(conversationsLoading = false) }
             if (cRes.ok && cRes.data != null) {
                 val maxConvMsgId = cRes.data.maxOfOrNull { it.lastMessageId } ?: 0L
                 if (maxConvMsgId > 0L) {
@@ -478,7 +506,9 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshConversations() {
         viewModelScope.launch {
+            _state.update { it.copy(conversationsLoading = it.conversations.isEmpty()) }
             val res = api.getConversations()
+            _state.update { it.copy(conversationsLoading = false) }
             if (res.ok && res.data != null) {
                 val maxConvMsgId = res.data.maxOfOrNull { it.lastMessageId } ?: 0L
                 if (maxConvMsgId > 0L) {
@@ -500,11 +530,13 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
                 activeConversation = conv,
                 conversations = cur.conversations.map { if (it.id == conv.id) it.copy(unreadCount = 0) else it },
                 messages = emptyList(),
+                messagesLoading = true,
                 typingUsers = emptyList()
             )
         }
         viewModelScope.launch {
             val res = api.getMessages(conv.id)
+            _state.update { it.copy(messagesLoading = false) }
             if (res.ok && res.data != null) {
                 val (msgs, typing) = res.data
                 val maxInConv = msgs.maxOfOrNull { it.id } ?: conv.lastMessageId
@@ -638,6 +670,34 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun sendVoiceNote(audioFile: File, durationSec: Int) {
+        val conv = _state.value.activeConversation ?: run {
+            runCatching { audioFile.delete() }
+            return
+        }
+        val scope = if (conv.type == "group") "group_chat" else "private_chat"
+        viewModelScope.launch {
+            _state.update { it.copy(voiceSending = true) }
+            val res = api.uploadAndSendVoiceNote(conv.id, audioFile, durationSec, scope)
+            runCatching { audioFile.delete() }
+            _state.update { it.copy(voiceSending = false) }
+            if (res.ok) {
+                val msg = res.data
+                if (msg != null) {
+                    NotifStateStore.markConversationRead(app, conv.id, msg.id)
+                    lastMsgId = NotifStateStore.getLastSeenMsgId(app)
+                    _state.update { st ->
+                        if (st.messages.any { it.id == msg.id }) st else st.copy(messages = st.messages + msg)
+                    }
+                } else {
+                    openConversation(conv)
+                }
+            } else {
+                showSnack(res.error.ifBlank { "Gagal mengirim Voice Note" })
+            }
+        }
+    }
+
     fun sendPing() {
         val conv = _state.value.activeConversation ?: return
         viewModelScope.launch {
@@ -678,10 +738,12 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshContacts() {
         viewModelScope.launch {
+            _state.update { it.copy(contactsLoading = it.contacts.isEmpty()) }
             val cRes = api.getContacts()
             val rRes = api.getContactRequests()
             _state.update {
                 it.copy(
+                    contactsLoading = false,
                     contacts = cRes.data ?: it.contacts,
                     contactRequests = rRes.data ?: it.contactRequests
                 )
@@ -722,7 +784,9 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshGroups() {
         viewModelScope.launch {
+            _state.update { it.copy(groupsLoading = it.myGroups.isEmpty() && it.discoverGroups.isEmpty()) }
             val res = api.getGroups()
+            _state.update { it.copy(groupsLoading = false) }
             if (res.ok && res.data != null) {
                 _state.update { it.copy(myGroups = res.data.first, discoverGroups = res.data.second) }
             }
@@ -750,7 +814,9 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshUpdates() {
         viewModelScope.launch {
+            _state.update { it.copy(updatesLoading = it.updates.isEmpty()) }
             val res = api.getUpdates()
+            _state.update { it.copy(updatesLoading = false) }
             if (res.ok && res.data != null) {
                 _state.update { it.copy(updates = res.data) }
             }
@@ -1244,24 +1310,86 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleShareActivity(enabled: Boolean) {
+        val prev = _state.value.me.shareActivity
+        // Optimistic UI update immediately so the switch responds smoothly without snapping back
+        _state.update { cur ->
+            val updatedMe = cur.me.copy(shareActivity = enabled)
+            api.saveCachedSession(updatedMe)
+            cur.copy(
+                me = updatedMe,
+                userSettings = cur.userSettings.copy(shareActivity = enabled)
+            )
+        }
+        app.getSharedPreferences(BlueMerryApp.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean("share_activity", enabled).apply()
         viewModelScope.launch {
             val res = api.updateActivity(shareActivity = enabled)
             if (res.ok && res.data != null) {
                 val (freshUser, _) = res.data
-                _state.update { it.copy(me = freshUser.copy(canAccessAdmin = it.me.canAccessAdmin, isOwner = it.me.isOwner)) }
-                syncNativeActivityBridge(freshUser)
+                val merged = freshUser.copy(
+                    shareActivity = enabled,
+                    canAccessAdmin = _state.value.me.canAccessAdmin,
+                    isOwner = _state.value.me.isOwner
+                )
+                api.saveCachedSession(merged)
+                _state.update {
+                    it.copy(
+                        me = merged,
+                        userSettings = it.userSettings.copy(shareActivity = enabled)
+                    )
+                }
+                syncNativeActivityBridge(merged)
                 showSnack(if (enabled) "Berbagi aktivitas realtime ON" else "Berbagi aktivitas realtime OFF")
+            } else {
+                // Revert only if server rejected
+                _state.update { cur ->
+                    cur.copy(
+                        me = cur.me.copy(shareActivity = prev),
+                        userSettings = cur.userSettings.copy(shareActivity = prev)
+                    )
+                }
+                app.getSharedPreferences(BlueMerryApp.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putBoolean("share_activity", prev).apply()
+                showSnack(res.error.ifBlank { "Gagal mengubah pengaturan aktivitas" })
             }
         }
     }
 
     fun toggleAutoPostActivity(enabled: Boolean) {
+        val prev = _state.value.me.autoPostActivity
+        _state.update { cur ->
+            val updatedMe = cur.me.copy(autoPostActivity = enabled)
+            api.saveCachedSession(updatedMe)
+            cur.copy(
+                me = updatedMe,
+                userSettings = cur.userSettings.copy(autoPostActivity = enabled)
+            )
+        }
         viewModelScope.launch {
             val res = api.updateActivity(autoPostActivity = enabled)
             if (res.ok && res.data != null) {
                 val (freshUser, _) = res.data
-                _state.update { it.copy(me = freshUser.copy(canAccessAdmin = it.me.canAccessAdmin, isOwner = it.me.isOwner)) }
+                val merged = freshUser.copy(
+                    autoPostActivity = enabled,
+                    canAccessAdmin = _state.value.me.canAccessAdmin,
+                    isOwner = _state.value.me.isOwner
+                )
+                api.saveCachedSession(merged)
+                _state.update {
+                    it.copy(
+                        me = merged,
+                        userSettings = it.userSettings.copy(autoPostActivity = enabled)
+                    )
+                }
                 showSnack(if (enabled) "Auto-post ke Linimasa ON" else "Auto-post ke Linimasa OFF")
+            } else {
+                _state.update { cur ->
+                    cur.copy(
+                        me = cur.me.copy(autoPostActivity = prev),
+                        userSettings = cur.userSettings.copy(autoPostActivity = prev)
+                    )
+                }
+                showSnack(res.error.ifBlank { "Gagal mengubah pengaturan auto-post" })
             }
         }
     }
@@ -1498,10 +1626,20 @@ class BlueMerryViewModel(application: Application) : AndroidViewModel(applicatio
                             incomingForActive.maxOfOrNull { it.id }?.let {
                                 NotifStateStore.markConversationRead(app, activeCid, it)
                             }
-                            _state.update { cur ->
-                                val existingIds = cur.messages.map { it.id }.toSet()
-                                val toAdd = incomingForActive.filter { it.id !in existingIds }
-                                if (toAdd.isEmpty()) cur else cur.copy(messages = cur.messages + toAdd)
+                            val needsAttachmentHydration = incomingForActive.any {
+                                it.attachment == null && it.msgType in listOf("voice", "image", "video", "file")
+                            }
+                            if (needsAttachmentHydration) {
+                                val hydrated = api.getMessages(activeCid)
+                                if (hydrated.ok && hydrated.data != null) {
+                                    _state.update { it.copy(messages = hydrated.data.first) }
+                                }
+                            } else {
+                                _state.update { cur ->
+                                    val existingIds = cur.messages.map { it.id }.toSet()
+                                    val toAdd = incomingForActive.filter { it.id !in existingIds }
+                                    if (toAdd.isEmpty()) cur else cur.copy(messages = cur.messages + toAdd)
+                                }
                             }
                             api.markConversationRead(activeCid)
                         }

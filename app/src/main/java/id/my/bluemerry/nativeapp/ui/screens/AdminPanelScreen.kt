@@ -29,6 +29,7 @@ import coil.compose.AsyncImage
 import id.my.bluemerry.nativeapp.data.model.AdminSystemSettings
 import id.my.bluemerry.nativeapp.ui.AppUiState
 import id.my.bluemerry.nativeapp.ui.BlueMerryViewModel
+import id.my.bluemerry.nativeapp.ui.components.InteractiveZoomableImage
 import id.my.bluemerry.nativeapp.ui.components.UserBadgesRow
 import id.my.bluemerry.nativeapp.ui.theme.BbmHeaderDark
 import id.my.bluemerry.nativeapp.ui.theme.BmBlue
@@ -285,7 +286,7 @@ fun AdminPanelScreen(state: AppUiState, vm: BlueMerryViewModel) {
                                     Text("Catatan: ${p.payerName} — ${p.payerNote}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (p.hasProof && !p.proofUrl.isNullOrBlank()) {
-                                    AsyncImage(
+                                    InteractiveZoomableImage(
                                         model = p.proofUrl,
                                         contentDescription = "Bukti Transfer",
                                         modifier = Modifier
