@@ -29,7 +29,7 @@ on:
       release_notes:
         description: 'Catatan pembaruan / changelog singkat'
         required: false
-        default: 'BlueMerry v2.9.4: Update APK langsung tanpa bentrok (signing konsisten + in-app installer), perbaikan notifikasi sudah dibaca tidak muncul kembali, dan peningkatan responsivitas UI'
+        default: 'BlueMerry v2.9.5: Navigasi swipe antar tab, Voice Note (VN) dengan long-press tombol kirim, Shimmer Loading Skeleton, Collapsible Profile Parallax + swipe-up profil, iPhone Blur Pinch-to-Zoom gambar, perbaikan toggle aktivitas ON/OFF, dan izin auto-update APK dari web'
 
 permissions:
   contents: write
@@ -89,8 +89,8 @@ jobs:
           # Read default version from gradle.properties if present
           PROP_VER=$(grep -E '^APP_VERSION_NAME=' "$PROJECT_DIR/gradle.properties" | cut -d'=' -f2 | tr -d '[:space:]' || true)
           PROP_CODE=$(grep -E '^APP_VERSION_CODE=' "$PROJECT_DIR/gradle.properties" | cut -d'=' -f2 | tr -d '[:space:]' || true)
-          PROP_VER=${PROP_VER:-2.9.4}
-          PROP_CODE=${PROP_CODE:-20904}
+          PROP_VER=${PROP_VER:-2.9.5}
+          PROP_CODE=${PROP_CODE:-20905}
 
           VER=""
           SHOULD_RELEASE="false"
